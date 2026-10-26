@@ -692,25 +692,24 @@ class FilteredPersistentColumnFamilyStream : public FilteredColumnFamilyStream {
   bool HasValue() const override;
   CellView const& Value() const override;
   bool Next(NextMode mode) override;
+  Status status() const override;
 
  private:
   void InitializeIfNeeded() const;
 
-  bool MatchesAll(absl::string_view value,
-                  std::vector<std::shared_ptr<RE2 const>> const& regexes) const;
-
-  bool JumpToNextValid();
+  void JumpToNextValid() const;
 
   std::shared_ptr<rocksdb::ColumnFamilyHandle> handle_;
   std::shared_ptr<rocksdb::TransactionDB> db_;
 
-  std::set<StringRangeSet::Range,
-           StringRangeSet::Range::StartLess>::const_iterator col_filter_pos_;
-  std::set<TimestampRangeSet::Range,
-           TimestampRangeSet::Range::StartLess>::reverse_iterator
+  mutable std::set<StringRangeSet::Range,
+                   StringRangeSet::Range::StartLess>::const_iterator
+      col_filter_pos_;
+  mutable std::set<TimestampRangeSet::Range,
+                   TimestampRangeSet::Range::StartLess>::reverse_iterator
       ts_filter_pos_;
-  std::string current_row_key_tracker_;
-  std::string current_col_key_tracker_;
+  mutable std::string current_row_key_tracker_;
+  mutable absl::optional<std::string> current_col_key_tracker_;
 
   mutable std::unique_ptr<rocksdb::Iterator> it_;
   mutable std::string curr_value_string_;
@@ -718,7 +717,8 @@ class FilteredPersistentColumnFamilyStream : public FilteredColumnFamilyStream {
   mutable std::set<StringRangeSet::Range,
                    StringRangeSet::Range::StartLess>::const_iterator
       row_filter_pos_;
-  mutable DecodeResult curr_decoded_key_;
+  mutable absl::optional<DecodeResult> curr_decoded_key_;
+  mutable Status status_;
 };
 
 }  // namespace emulator

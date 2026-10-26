@@ -25,6 +25,7 @@
 #include "range_set.h"
 #include <google/bigtable/admin/v2/types.pb.h>
 #include <google/bigtable/v2/data.pb.h>
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <functional>
@@ -39,6 +40,17 @@ namespace google {
 namespace cloud {
 namespace bigtable {
 namespace emulator {
+namespace {
+
+bool MatchesAll(absl::string_view value,
+                std::vector<std::shared_ptr<re2::RE2 const>> const& regexes) {
+  return std::all_of(regexes.begin(), regexes.end(),
+                     [value](std::shared_ptr<re2::RE2 const> const& re) {
+                       return re2::RE2::PartialMatch(value, *re);
+                     });
+}
+
+}  // namespace
 
 StatusOr<ReadModifyWriteCellResult> ColumnRow::ReadModifyWrite(
     std::int64_t inc_value) {
@@ -470,16 +482,16 @@ FilteredPersistentColumnFamilyStream::FilteredPersistentColumnFamilyStream(
 
 bool FilteredPersistentColumnFamilyStream::HasValue() const {
   InitializeIfNeeded();
-  return it_->Valid();
+  return curr_decoded_key_.has_value();
 }
 
 CellView const& FilteredPersistentColumnFamilyStream::Value() const {
   InitializeIfNeeded();
+  auto const& curr_key = *curr_decoded_key_;
   if (!cur_value_) {
-    cur_value_ = CellView(
-        curr_decoded_key_.row, column_family_name_, curr_decoded_key_.col,
-        std::chrono::milliseconds(curr_decoded_key_.timestamp),
-        curr_value_string_);
+    cur_value_ = CellView(curr_key.row, column_family_name_, curr_key.col,
+                          std::chrono::milliseconds(curr_key.timestamp),
+                          curr_value_string_);
   }
   return cur_value_.value();
 }
@@ -488,49 +500,42 @@ bool FilteredPersistentColumnFamilyStream::Next(NextMode mode) {
   InitializeIfNeeded();
   cur_value_.reset();
 
-  if (!it_->Valid()) return false;
+  // API specifies that false is returned only for an unsupported op.
+  if (!curr_decoded_key_.has_value()) return true;
 
+  auto const& curr_key_value = *curr_decoded_key_;
   if (mode == NextMode::kCell) {
     it_->Next();
   } else if (mode == NextMode::kColumn) {
-    it_->Seek(
-        KeyCoder::NextColumn(curr_decoded_key_.row, curr_decoded_key_.col));
+    it_->Seek(KeyCoder::NextColumn(curr_key_value.row, curr_key_value.col));
   } else if (mode == NextMode::kRow) {
-    it_->Seek(KeyCoder::NextRow(curr_decoded_key_.row));
+    it_->Seek(KeyCoder::NextRow(curr_key_value.row));
   } else {
     return false;
   }
 
-  return JumpToNextValid();
+  JumpToNextValid();
+  return true;
 }
 
-bool FilteredPersistentColumnFamilyStream::MatchesAll(
-    absl::string_view value,
-    std::vector<std::shared_ptr<re2::RE2 const>> const& regexes) const {
-  if (regexes.empty()) return true;
-  if (std::all_of(regexes.begin(), regexes.end(),
-                  [value](std::shared_ptr<RE2 const> const& re) {
-                    return re2::RE2::PartialMatch(value, *re);
-                  })) {
-    return true;
-  }
-  return false;
-}
-
-bool FilteredPersistentColumnFamilyStream::JumpToNextValid() {
+void FilteredPersistentColumnFamilyStream::JumpToNextValid() const {
   auto const& r_ranges = row_ranges_->disjoint_ranges();
   auto const& c_ranges = column_ranges_.disjoint_ranges();
   auto const& t_ranges = timestamp_ranges_.disjoint_ranges();
 
   while (it_->Valid()) {
-    auto decoded = KeyCoder::Decode(it_->key().ToString()).value();
+    auto maybe_decoded = KeyCoder::Decode(it_->key().ToStringView());
+    if (!maybe_decoded) {
+      status_ = maybe_decoded.status();
+      break;
+    }
+    auto const& decoded = *maybe_decoded;
 
-    if (row_filter_pos_ == r_ranges.end()) return false;
+    // 1. Check if row filters need to be advanced.
+    if (row_filter_pos_ == r_ranges.end()) break;
 
     if (row_filter_pos_->IsAboveEnd(decoded.row)) {
       ++row_filter_pos_;
-      if (row_filter_pos_ == r_ranges.end()) return false;
-      it_->Seek(KeyCoder::RowRangeStartKey(*row_filter_pos_));
       continue;
     }
 
@@ -547,10 +552,11 @@ bool FilteredPersistentColumnFamilyStream::JumpToNextValid() {
 
       current_row_key_tracker_ = decoded.row;
       col_filter_pos_ = c_ranges.begin();
-      current_col_key_tracker_ = "";
+      current_col_key_tracker_.reset();
       ts_filter_pos_ = t_ranges.rbegin();
     }
 
+    // 2. Check if column filters need to be advanced.
     if (col_filter_pos_ == c_ranges.end()) {
       it_->Seek(KeyCoder::NextRow(decoded.row));
       continue;
@@ -558,11 +564,6 @@ bool FilteredPersistentColumnFamilyStream::JumpToNextValid() {
 
     if (col_filter_pos_->IsAboveEnd(decoded.col)) {
       ++col_filter_pos_;
-      if (col_filter_pos_ == c_ranges.end()) {
-        it_->Seek(KeyCoder::NextRow(decoded.row));
-      } else {
-        it_->Seek(KeyCoder::ColumnRangeStartKey(decoded.row, *col_filter_pos_));
-      }
       continue;
     }
 
@@ -586,6 +587,7 @@ bool FilteredPersistentColumnFamilyStream::JumpToNextValid() {
       continue;
     }
 
+    // 3. Check if timestamp filters need to be advanced.
     using TimestampValue = TimestampRangeSet::Range::Value;
 
     if (ts_filter_pos_->IsAboveEnd(TimestampValue(decoded.timestamp))) {
@@ -593,7 +595,12 @@ bool FilteredPersistentColumnFamilyStream::JumpToNextValid() {
                                  ts_filter_pos_->end().count()));
 
       if (it_->Valid()) {
-        auto new_decoded = KeyCoder::Decode(it_->key().ToString()).value();
+        auto maybe_new_decoded = KeyCoder::Decode(it_->key().ToStringView());
+        if (!maybe_new_decoded) {
+          status_ = maybe_new_decoded.status();
+          break;
+        }
+        auto const& new_decoded = *maybe_new_decoded;
 
         if (new_decoded.row == decoded.row && new_decoded.col == decoded.col) {
           if (ts_filter_pos_->IsAboveEnd(
@@ -617,13 +624,23 @@ bool FilteredPersistentColumnFamilyStream::JumpToNextValid() {
       continue;
     }
 
-    curr_decoded_key_ = std::move(decoded);
+    curr_decoded_key_ = *std::move(maybe_decoded);
     curr_value_string_ = it_->value().ToString();
 
     cur_value_.reset();
-    return true;
+    return;
   }
-  return true;
+  if (!it_->status().ok()) {
+    status_ = InternalError(
+        "Failed to read column family: " + it_->status().ToString(),
+        GCP_ERROR_INFO().WithMetadata("column family", column_family_name_));
+  }
+  curr_decoded_key_ = absl::nullopt;
+}
+
+Status FilteredPersistentColumnFamilyStream::status() const {
+  InitializeIfNeeded();
+  return status_;
 }
 
 void FilteredPersistentColumnFamilyStream::InitializeIfNeeded() const {
@@ -641,7 +658,7 @@ void FilteredPersistentColumnFamilyStream::InitializeIfNeeded() const {
   }
 
   it_->Seek(KeyCoder::RowRangeStartKey(*row_filter_pos_));
-  const_cast<FilteredPersistentColumnFamilyStream*>(this)->JumpToNextValid();
+  JumpToNextValid();
 }
 
 StatusOr<std::shared_ptr<InMemoryColumnFamily>>

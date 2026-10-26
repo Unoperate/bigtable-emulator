@@ -231,6 +231,8 @@ class TrivialTransformer : public AbstractCellStreamImpl {
     return true;
   }
 
+  Status status() const override { return source_.status(); }
+
  private:
   CellStream source_;
   Transformer transformer_;
@@ -305,6 +307,8 @@ class TrivialFilter : public AbstractCellStreamImpl {
     EnsureCurrentNotFiltered();
     return true;
   }
+
+  Status status() const override { return source_.status(); }
 
  private:
   /// Consume the underlying stream until an unfiltered cell is encountered.
@@ -477,6 +481,7 @@ bool MergeCellStreams::Next(NextMode mode) {
       continue;
     }
     // The stream is finished, delete it.
+    if (status_.ok()) status_ = (*to_readd_begin)->status();
     to_readd_begin->swap(unfinished_streams_.back());
     unfinished_streams_.pop_back();
     // Don't advance `to_readd_begin` since it points to a different stream
@@ -485,11 +490,17 @@ bool MergeCellStreams::Next(NextMode mode) {
   return true;
 }
 
+Status MergeCellStreams::status() const {
+  InitializeIfNeeded();
+  return status_;
+}
+
 void MergeCellStreams::InitializeIfNeeded() const {
   if (!initialized_) {
     for (auto stream_it = unfinished_streams_.begin();
          stream_it != unfinished_streams_.end();) {
       if (!(*stream_it)->HasValue()) {
+        if (status_.ok()) status_ = (*stream_it)->status();
         stream_it->swap(unfinished_streams_.back());
         unfinished_streams_.pop_back();
       } else {
@@ -568,6 +579,15 @@ class ConditionStream : public AbstractCellStreamImpl {
       }
     }
     return true;
+  }
+
+  Status status() const override {
+    for (auto const* stream :
+         {&source_, &predicate_stream_, &true_stream_, &false_stream_}) {
+      auto status = stream->status();
+      if (!status.ok()) return status;
+    }
+    return {};
   }
 
  private:

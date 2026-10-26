@@ -15,6 +15,7 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_FILTER_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_FILTER_H
 
+#include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/types/internal/variant.h"
 #include "cell_view.h"
@@ -164,6 +165,14 @@ class AbstractCellStreamImpl {
    *     what `HasValue()` will return.
    */
   virtual bool Next(NextMode mode) = 0;
+  /**
+   * Whether the stream ended because of an error.
+   *
+   * It is meaningful only once `HasValue()` returns `false`.
+   *
+   * @return OK unless the stream ended because of an error.
+   */
+  virtual Status status() const { return {}; }
 };
 
 /**
@@ -221,6 +230,8 @@ class CellStream {
   CellView const* operator->() const { return &Value(); }
   /// equivalent to `HasValue()`
   explicit operator bool() const { return HasValue(); }
+  /// OK unless the stream ended because of an error.
+  Status status() const { return impl_->status(); }
   AbstractCellStreamImpl& impl() const { return *impl_; }
 
  private:
@@ -246,11 +257,13 @@ class MergeCellStreams : public AbstractCellStreamImpl {
   bool HasValue() const override;
   CellView const& Value() const override;
   bool Next(NextMode mode) override;
+  Status status() const override;
 
  private:
   void InitializeIfNeeded() const;
 
   mutable bool initialized_{false};
+  mutable Status status_;
 
  protected:
   // A priority queue of streams which still have data.
