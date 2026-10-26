@@ -541,36 +541,25 @@ class InMemoryTable : public Table {
  * A `AbstractCellStreamImpl` which streams filtered contents of the table.
  *
  * Underneath is essentially a collection of `FilteredColumnFamilyStream`s.
- * All filters applied to `FilteredColumnFamilyStream` are propagated to the
- * underlying `FilteredColumnFamilyStream`, except for `FamilyNameRegex`, which
- * is handled by this subclass.
+ * All filters applied to `FilteredTableStream` are propagated to the
+ * underlying `FilteredColumnFamilyStream`s, except for `FamilyNameRegex` and
+ * `ColumnRange`, which are handled by this subclass: streams of non-matching
+ * column families are dropped and a `ColumnRange` is passed only to the stream
+ * of its column family.
  *
  * This class is public only to enable testing.
  */
-class FilteredInMemoryTableStream : public MergeCellStreams {
+class FilteredTableStream : public MergeCellStreams {
  public:
-  explicit FilteredInMemoryTableStream(
-      std::vector<std::unique_ptr<AbstractCellStreamImpl>> cf_streams)
+  explicit FilteredTableStream(
+      std::vector<std::unique_ptr<FilteredColumnFamilyStream>> cf_streams)
       : MergeCellStreams(CreateCellStreams(std::move(cf_streams))) {}
 
   bool ApplyFilter(InternalFilter const& internal_filter) override;
 
  private:
   static std::vector<CellStream> CreateCellStreams(
-      std::vector<std::unique_ptr<AbstractCellStreamImpl>> cf_streams);
-};
-
-class FilteredPersistentTableStream : public MergeCellStreams {
- public:
-  explicit FilteredPersistentTableStream(
-      std::vector<std::unique_ptr<AbstractCellStreamImpl>> cf_streams)
-      : MergeCellStreams(CreateCellStreams(std::move(cf_streams))) {}
-
-  bool ApplyFilter(InternalFilter const& internal_filter) override;
-
- private:
-  static std::vector<CellStream> CreateCellStreams(
-      std::vector<std::unique_ptr<AbstractCellStreamImpl>> cf_streams);
+      std::vector<std::unique_ptr<FilteredColumnFamilyStream>> cf_streams);
 };
 
 }  // namespace emulator

@@ -234,6 +234,8 @@ class ColumnFamilyRow {
   std::map<std::string, ColumnRow> columns_;
 };
 
+class FilteredColumnFamilyStream;
+
 /**
  * Objects of this class hold contents of a column family indexed by rows.
  *
@@ -255,9 +257,9 @@ class ColumnFamily {
   // ConstructAggregateColumnFamily( google::bigtable::admin::v2::Type
   // value_type);
 
-  virtual std::unique_ptr<AbstractCellStreamImpl> GetFilteredColumnFamilyStream(
-      std::shared_ptr<StringRangeSet const> row_set,
-      std::string column_family_name) = 0;
+  virtual std::unique_ptr<FilteredColumnFamilyStream>
+  GetFilteredColumnFamilyStream(std::shared_ptr<StringRangeSet const> row_set,
+                                std::string column_family_name) = 0;
 
   virtual bool RowKeyExists(std::string const& row_key) = 0;
 
@@ -481,7 +483,7 @@ class InMemoryColumnFamily : public ColumnFamily {
 
   void RemoveAllDataFromColumnFamily() { rows_.clear(); };
 
-  std::unique_ptr<AbstractCellStreamImpl> GetFilteredColumnFamilyStream(
+  std::unique_ptr<FilteredColumnFamilyStream> GetFilteredColumnFamilyStream(
       std::shared_ptr<StringRangeSet const> row_set,
       std::string column_family_name) override;
 
@@ -518,7 +520,7 @@ class PersistentColumnFamily : public ColumnFamily {
 
   rocksdb::ColumnFamilyHandle* GetRaw() const { return handle_.get(); }
 
-  std::unique_ptr<AbstractCellStreamImpl> GetFilteredColumnFamilyStream(
+  std::unique_ptr<FilteredColumnFamilyStream> GetFilteredColumnFamilyStream(
       std::shared_ptr<StringRangeSet const> row_set,
       std::string column_family_name) override;
 
@@ -557,7 +559,65 @@ class PersistentColumnFamily : public ColumnFamily {
  * Objects of this class are not thread safe. Their users need to ensure that
  * underlying `ColumnFamily` object tree doesn't change.
  */
-class FilteredInMemoryColumnFamilyStream : public AbstractCellStreamImpl {
+class FilteredColumnFamilyStream : public AbstractCellStreamImpl {
+ public:
+  bool ApplyFilter(InternalFilter const& internal_filter) final {
+    assert(!initialized_);
+    return absl::visit(FilterApply(*this), internal_filter);
+  }
+  std::string const& column_family_name() const { return column_family_name_; }
+
+ protected:
+  FilteredColumnFamilyStream(std::string column_family_name,
+                             std::shared_ptr<StringRangeSet const> row_set)
+      : column_family_name_(std::move(column_family_name)),
+        row_ranges_(std::move(row_set)),
+        column_ranges_(StringRangeSet::All()),
+        timestamp_ranges_(TimestampRangeSet::All()) {}
+
+  class FilterApply {
+   public:
+    explicit FilterApply(FilteredColumnFamilyStream& parent)
+        : parent_(parent) {}
+
+    bool operator()(ColumnRange const& column_range) {
+      if (column_range.column_family == parent_.column_family_name_) {
+        parent_.column_ranges_.Intersect(column_range.range);
+      }
+      return true;
+    }
+
+    bool operator()(TimestampRange const& timestamp_range) {
+      parent_.timestamp_ranges_.Intersect(timestamp_range.range);
+      return true;
+    }
+
+    bool operator()(RowKeyRegex const& row_key_regex) {
+      parent_.row_regexes_.emplace_back(row_key_regex.regex);
+      return true;
+    }
+
+    bool operator()(FamilyNameRegex const&) { return false; }
+
+    bool operator()(ColumnRegex const& column_regex) {
+      parent_.column_regexes_.emplace_back(column_regex.regex);
+      return true;
+    }
+
+   private:
+    FilteredColumnFamilyStream& parent_;
+  };
+
+  std::string column_family_name_;
+  std::shared_ptr<StringRangeSet const> row_ranges_;
+  std::vector<std::shared_ptr<re2::RE2 const>> row_regexes_;
+  mutable StringRangeSet column_ranges_;
+  std::vector<std::shared_ptr<re2::RE2 const>> column_regexes_;
+  mutable TimestampRangeSet timestamp_ranges_;
+  mutable bool initialized_{false};
+};
+
+class FilteredInMemoryColumnFamilyStream : public FilteredColumnFamilyStream {
  public:
   /**
    * Construct a new object.
@@ -572,15 +632,11 @@ class FilteredInMemoryColumnFamilyStream : public AbstractCellStreamImpl {
   FilteredInMemoryColumnFamilyStream(
       InMemoryColumnFamily const& column_family, std::string column_family_name,
       std::shared_ptr<StringRangeSet const> row_set);
-  bool ApplyFilter(InternalFilter const& internal_filter) override;
   bool HasValue() const override;
   CellView const& Value() const override;
   bool Next(NextMode mode) override;
-  std::string const& column_family_name() const { return column_family_name_; }
 
  private:
-  class FilterApply;
-
   void InitializeIfNeeded() const;
   /**
    * Adjust the internal iterators after `column_it_` advanced.
@@ -604,14 +660,6 @@ class FilteredInMemoryColumnFamilyStream : public AbstractCellStreamImpl {
    */
   bool PointToFirstCellAfterRowChange() const;
 
-  std::string column_family_name_;
-
-  std::shared_ptr<StringRangeSet const> row_ranges_;
-  std::vector<std::shared_ptr<re2::RE2 const>> row_regexes_;
-  mutable StringRangeSet column_ranges_;
-  std::vector<std::shared_ptr<re2::RE2 const>> column_regexes_;
-  mutable TimestampRangeSet timestamp_ranges_;
-
   RegexFiteredMapView<StringRangeFilteredMapView<InMemoryColumnFamily>> rows_;
   mutable absl::optional<
       RegexFiteredMapView<StringRangeFilteredMapView<ColumnFamilyRow>>>
@@ -632,24 +680,20 @@ class FilteredInMemoryColumnFamilyStream : public AbstractCellStreamImpl {
       TimestampRangeFilteredMapView<ColumnRow>::const_iterator>
       cell_it_;
   mutable absl::optional<CellView> cur_value_;
-  mutable bool initialized_{false};
 };
 
-class FilteredPersistentColumnFamilyStream : public AbstractCellStreamImpl {
+class FilteredPersistentColumnFamilyStream : public FilteredColumnFamilyStream {
  public:
   FilteredPersistentColumnFamilyStream(
       std::shared_ptr<rocksdb::ColumnFamilyHandle> handle,
       std::string column_family_name,
       std::shared_ptr<rocksdb::TransactionDB> db,
       std::shared_ptr<StringRangeSet const> row_set);
-  bool ApplyFilter(InternalFilter const& internal_filter) override;
   bool HasValue() const override;
   CellView const& Value() const override;
   bool Next(NextMode mode) override;
-  std::string const& column_family_name() const { return column_family_name_; }
 
  private:
-  class FilterApply;
   void InitializeIfNeeded() const;
 
   bool MatchesAll(absl::string_view value,
@@ -657,28 +701,20 @@ class FilteredPersistentColumnFamilyStream : public AbstractCellStreamImpl {
 
   bool JumpToNextValid();
 
-  std::string column_family_name_;
   std::shared_ptr<rocksdb::ColumnFamilyHandle> handle_;
   std::shared_ptr<rocksdb::TransactionDB> db_;
 
-  std::shared_ptr<StringRangeSet const> row_ranges_;
-  std::vector<std::shared_ptr<RE2 const>> row_regexes_;
   std::set<StringRangeSet::Range,
            StringRangeSet::Range::StartLess>::const_iterator col_filter_pos_;
-  std::vector<std::shared_ptr<RE2 const>> column_regexes_;
   std::set<TimestampRangeSet::Range,
            TimestampRangeSet::Range::StartLess>::reverse_iterator
       ts_filter_pos_;
   std::string current_row_key_tracker_;
   std::string current_col_key_tracker_;
 
-  std::shared_ptr<StringRangeSet const> row_set_;
-  mutable bool initialized_{false};
   mutable std::unique_ptr<rocksdb::Iterator> it_;
   mutable std::string curr_value_string_;
   mutable absl::optional<CellView> cur_value_;
-  mutable TimestampRangeSet timestamp_ranges_;
-  mutable StringRangeSet column_ranges_;
   mutable std::set<StringRangeSet::Range,
                    StringRangeSet::Range::StartLess>::const_iterator
       row_filter_pos_;

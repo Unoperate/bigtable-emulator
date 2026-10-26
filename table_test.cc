@@ -45,7 +45,7 @@ std::string DumpStream(AbstractCellStreamImpl& stream,
 }
 
 TEST(FilteredInMemoryTableStream, Empty) {
-  FilteredInMemoryTableStream stream({});
+  FilteredTableStream stream({});
   EXPECT_EQ("", DumpStream(stream));
 }
 
@@ -56,10 +56,10 @@ TEST(FilteredInMemoryTableStream, EmptyColumnFamilies) {
       fam1, "fam1", std::make_unique<StringRangeSet>(StringRangeSet::All()));
   auto ffam2 = std::make_unique<FilteredInMemoryColumnFamilyStream>(
       fam2, "fam2", std::make_unique<StringRangeSet>(StringRangeSet::All()));
-  std::vector<std::unique_ptr<AbstractCellStreamImpl>> fams;
+  std::vector<std::unique_ptr<FilteredColumnFamilyStream>> fams;
   fams.emplace_back(std::move(ffam1));
   fams.emplace_back(std::move(ffam2));
-  FilteredInMemoryTableStream stream(std::move(fams));
+  FilteredTableStream stream(std::move(fams));
   EXPECT_EQ("", DumpStream(stream));
 }
 
@@ -74,10 +74,10 @@ TEST(FilteredInMemoryTableStream, ColumnFamiliesAreFiltered) {
       fam1, "fam1", std::make_unique<StringRangeSet>(StringRangeSet::All()));
   auto ffam2 = std::make_unique<FilteredInMemoryColumnFamilyStream>(
       fam2, "fam2", std::make_unique<StringRangeSet>(StringRangeSet::All()));
-  std::vector<std::unique_ptr<AbstractCellStreamImpl>> fams;
+  std::vector<std::unique_ptr<FilteredColumnFamilyStream>> fams;
   fams.emplace_back(std::move(ffam1));
   fams.emplace_back(std::move(ffam2));
-  FilteredInMemoryTableStream stream(std::move(fams));
+  FilteredTableStream stream(std::move(fams));
   auto family_pattern = std::make_shared<re2::RE2>("fam1");
   ASSERT_TRUE(family_pattern->ok());
   stream.ApplyFilter(FamilyNameRegex{family_pattern});
@@ -95,10 +95,10 @@ TEST(FilteredInMemoryTableStream, OnlyRightFamilyColumnsAreFiltered) {
       fam1, "fam1", std::make_unique<StringRangeSet>(StringRangeSet::All()));
   auto ffam2 = std::make_unique<FilteredInMemoryColumnFamilyStream>(
       fam2, "fam2", std::make_unique<StringRangeSet>(StringRangeSet::All()));
-  std::vector<std::unique_ptr<AbstractCellStreamImpl>> fams;
+  std::vector<std::unique_ptr<FilteredColumnFamilyStream>> fams;
   fams.emplace_back(std::move(ffam1));
   fams.emplace_back(std::move(ffam2));
-  FilteredInMemoryTableStream stream(std::move(fams));
+  FilteredTableStream stream(std::move(fams));
 
   stream.ApplyFilter(
       ColumnRange{"fam2", StringRangeSet::Range("col0", false, "col1", true)});
@@ -120,10 +120,10 @@ TEST(FilteredInMemoryTableStream, OtherFiltersArePropagated) {
       fam1, "fam1", std::make_unique<StringRangeSet>(StringRangeSet::All()));
   auto ffam2 = std::make_unique<FilteredInMemoryColumnFamilyStream>(
       fam2, "fam2", std::make_unique<StringRangeSet>(StringRangeSet::All()));
-  std::vector<std::unique_ptr<AbstractCellStreamImpl>> fams;
+  std::vector<std::unique_ptr<FilteredColumnFamilyStream>> fams;
   fams.emplace_back(std::move(ffam1));
   fams.emplace_back(std::move(ffam2));
-  FilteredInMemoryTableStream stream(std::move(fams));
+  FilteredTableStream stream(std::move(fams));
 
   auto row_key_pattern = std::make_shared<re2::RE2>("row1");
   ASSERT_TRUE(row_key_pattern->ok());

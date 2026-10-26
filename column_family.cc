@@ -337,12 +337,12 @@ absl::optional<Cell> InMemoryColumnFamily::DeleteTimeStamp(
   return ret;
 }
 
-std::unique_ptr<AbstractCellStreamImpl>
+std::unique_ptr<FilteredColumnFamilyStream>
 InMemoryColumnFamily::GetFilteredColumnFamilyStream(
     std::shared_ptr<StringRangeSet const> row_set,
     std::string column_family_name) {
   return std::make_unique<FilteredInMemoryColumnFamilyStream>(
-      *this, column_family_name, row_set);
+      *this, std::move(column_family_name), std::move(row_set));
 }
 
 StatusOr<std::shared_ptr<PersistentColumnFamily>>
@@ -368,63 +368,22 @@ PersistentColumnFamily::Create(std::shared_ptr<rocksdb::TransactionDB> db,
   return std::make_shared<PersistentColumnFamily>(std::move(pcf));
 }
 
-std::unique_ptr<AbstractCellStreamImpl>
+std::unique_ptr<FilteredColumnFamilyStream>
 PersistentColumnFamily::GetFilteredColumnFamilyStream(
     std::shared_ptr<StringRangeSet const> row_set,
     std::string column_family_name) {
   return std::make_unique<FilteredPersistentColumnFamilyStream>(
-      handle_, column_family_name, db_, row_set);
+      handle_, std::move(column_family_name), db_, std::move(row_set));
 }
-
-class FilteredInMemoryColumnFamilyStream::FilterApply {
- public:
-  explicit FilterApply(FilteredInMemoryColumnFamilyStream& parent)
-      : parent_(parent) {}
-
-  bool operator()(ColumnRange const& column_range) {
-    if (column_range.column_family == parent_.column_family_name_) {
-      parent_.column_ranges_.Intersect(column_range.range);
-    }
-    return true;
-  }
-
-  bool operator()(TimestampRange const& timestamp_range) {
-    parent_.timestamp_ranges_.Intersect(timestamp_range.range);
-    return true;
-  }
-
-  bool operator()(RowKeyRegex const& row_key_regex) {
-    parent_.row_regexes_.emplace_back(row_key_regex.regex);
-    return true;
-  }
-
-  bool operator()(FamilyNameRegex const&) { return false; }
-
-  bool operator()(ColumnRegex const& column_regex) {
-    parent_.column_regexes_.emplace_back(column_regex.regex);
-    return true;
-  }
-
- private:
-  FilteredInMemoryColumnFamilyStream& parent_;
-};
 
 FilteredInMemoryColumnFamilyStream::FilteredInMemoryColumnFamilyStream(
     InMemoryColumnFamily const& column_family, std::string column_family_name,
     std::shared_ptr<StringRangeSet const> row_set)
-    : column_family_name_(std::move(column_family_name)),
-      row_ranges_(std::move(row_set)),
-      column_ranges_(StringRangeSet::All()),
-      timestamp_ranges_(TimestampRangeSet::All()),
+    : FilteredColumnFamilyStream(std::move(column_family_name),
+                                 std::move(row_set)),
       rows_(StringRangeFilteredMapView<InMemoryColumnFamily>(column_family,
                                                              *row_ranges_),
             std::cref(row_regexes_)) {}
-
-bool FilteredInMemoryColumnFamilyStream::ApplyFilter(
-    InternalFilter const& internal_filter) {
-  assert(!initialized_);
-  return absl::visit(FilterApply(*this), internal_filter);
-}
 
 bool FilteredInMemoryColumnFamilyStream::HasValue() const {
   InitializeIfNeeded();
@@ -448,13 +407,13 @@ bool FilteredInMemoryColumnFamilyStream::Next(NextMode mode) {
   assert(cell_it_.value() != cells_.value().end());
 
   if (mode == NextMode::kCell) {
-    ++(cell_it_.value());
+    ++cell_it_.value();
     if (cell_it_.value() != cells_.value().end()) {
       return true;
     }
   }
   if (mode == NextMode::kCell || mode == NextMode::kColumn) {
-    ++(column_it_.value());
+    ++column_it_.value();
     if (PointToFirstCellAfterColumnChange()) {
       return true;
     }
@@ -474,7 +433,7 @@ void FilteredInMemoryColumnFamilyStream::InitializeIfNeeded() const {
 
 bool FilteredInMemoryColumnFamilyStream::PointToFirstCellAfterColumnChange()
     const {
-  for (; column_it_.value() != columns_.value().end(); ++(column_it_.value())) {
+  for (; column_it_.value() != columns_.value().end(); ++column_it_.value()) {
     cells_ = TimestampRangeFilteredMapView<ColumnRow>(
         column_it_.value()->second, timestamp_ranges_);
     cell_it_ = cells_.value().begin();
@@ -500,56 +459,14 @@ bool FilteredInMemoryColumnFamilyStream::PointToFirstCellAfterRowChange()
   return false;
 }
 
-class FilteredPersistentColumnFamilyStream::FilterApply {
- public:
-  explicit FilterApply(FilteredPersistentColumnFamilyStream& parent)
-      : parent_(parent) {}
-
-  bool operator()(ColumnRange const& column_range) {
-    if (column_range.column_family == parent_.column_family_name_) {
-      parent_.column_ranges_.Intersect(column_range.range);
-    }
-    return true;
-  }
-
-  bool operator()(TimestampRange const& timestamp_range) {
-    parent_.timestamp_ranges_.Intersect(timestamp_range.range);
-    return true;
-  }
-
-  bool operator()(RowKeyRegex const& row_key_regex) {
-    parent_.row_regexes_.emplace_back(row_key_regex.regex);
-    return true;
-  }
-
-  bool operator()(FamilyNameRegex const&) { return false; }
-
-  bool operator()(ColumnRegex const& column_regex) {
-    parent_.column_regexes_.emplace_back(column_regex.regex);
-    return true;
-  }
-
- private:
-  FilteredPersistentColumnFamilyStream& parent_;
-};
-
 FilteredPersistentColumnFamilyStream::FilteredPersistentColumnFamilyStream(
     std::shared_ptr<rocksdb::ColumnFamilyHandle> handle,
     std::string column_family_name, std::shared_ptr<rocksdb::TransactionDB> db,
     std::shared_ptr<StringRangeSet const> row_set)
-    : column_family_name_(std::move(column_family_name)),
+    : FilteredColumnFamilyStream(std::move(column_family_name),
+                                 std::move(row_set)),
       handle_(std::move(handle)),
-      db_(std::move(db)),
-      row_ranges_(std::move(row_set)),
-      timestamp_ranges_(TimestampRangeSet::All()),
-      column_ranges_(StringRangeSet::All()),
-      curr_decoded_key_() {}
-
-bool FilteredPersistentColumnFamilyStream::ApplyFilter(
-    InternalFilter const& internal_filter) {
-  assert(!initialized_);
-  return absl::visit(FilterApply(*this), internal_filter);
-}
+      db_(std::move(db)) {}
 
 bool FilteredPersistentColumnFamilyStream::HasValue() const {
   InitializeIfNeeded();
@@ -700,7 +617,7 @@ bool FilteredPersistentColumnFamilyStream::JumpToNextValid() {
       continue;
     }
 
-    curr_decoded_key_ = decoded;
+    curr_decoded_key_ = std::move(decoded);
     curr_value_string_ = it_->value().ToString();
 
     cur_value_.reset();

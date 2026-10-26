@@ -315,15 +315,15 @@ StatusOr<CellStream> InMemoryTableOperations::CreateCellStream(
     std::shared_ptr<StringRangeSet> range_set,
     absl::optional<google::bigtable::v2::RowFilter> maybe_row_filter) const {
   auto table_stream_ctor = [range_set = std::move(range_set), this] {
-    std::vector<std::unique_ptr<AbstractCellStreamImpl>> per_cf_streams;
+    std::vector<std::unique_ptr<FilteredColumnFamilyStream>> per_cf_streams;
     per_cf_streams.reserve(column_families_.size());
     for (auto const& column_family : column_families_) {
       auto stream = column_family.second->GetFilteredColumnFamilyStream(
           range_set, column_family.first);
       per_cf_streams.emplace_back(std::move(stream));
     }
-    return CellStream(std::make_unique<FilteredInMemoryTableStream>(
-        std::move(per_cf_streams)));
+    return CellStream(
+        std::make_unique<FilteredTableStream>(std::move(per_cf_streams)));
   };
 
   if (maybe_row_filter.has_value()) {
@@ -710,15 +710,15 @@ StatusOr<CellStream> PersistentTableOperations::CreateCellStream(
     std::shared_ptr<StringRangeSet> range_set,
     absl::optional<google::bigtable::v2::RowFilter> maybe_row_filter) const {
   auto table_stream_ctor = [range_set = std::move(range_set), this] {
-    std::vector<std::unique_ptr<AbstractCellStreamImpl>> per_cf_streams;
+    std::vector<std::unique_ptr<FilteredColumnFamilyStream>> per_cf_streams;
     per_cf_streams.reserve(column_families_.size());
     for (auto const& handle : column_families_) {
       auto stream =
           handle.second->GetFilteredColumnFamilyStream(range_set, handle.first);
       per_cf_streams.emplace_back(std::move(stream));
     }
-    return CellStream(std::make_unique<FilteredPersistentTableStream>(
-        std::move(per_cf_streams)));
+    return CellStream(
+        std::make_unique<FilteredTableStream>(std::move(per_cf_streams)));
   };
 
   if (maybe_row_filter.has_value()) {
@@ -1307,8 +1307,7 @@ Status Table::DoMutationsWithPossibleRollback(
   return row_transaction->commit();
 }
 
-bool FilteredInMemoryTableStream::ApplyFilter(
-    InternalFilter const& internal_filter) {
+bool FilteredTableStream::ApplyFilter(InternalFilter const& internal_filter) {
   if (!absl::holds_alternative<FamilyNameRegex>(internal_filter) &&
       !absl::holds_alternative<ColumnRange>(internal_filter)) {
     return MergeCellStreams::ApplyFilter(internal_filter);
@@ -1317,8 +1316,7 @@ bool FilteredInMemoryTableStream::ApplyFilter(
   for (auto stream_it = unfinished_streams_.begin();
        stream_it != unfinished_streams_.end();) {
     auto* cf_stream =
-        static_cast<FilteredInMemoryColumnFamilyStream*>(&(*stream_it)->impl());
-    assert(cf_stream);
+        static_cast<FilteredColumnFamilyStream*>(&(*stream_it)->impl());
 
     if ((absl::holds_alternative<FamilyNameRegex>(internal_filter) &&
          !re2::RE2::PartialMatch(
@@ -1331,9 +1329,7 @@ bool FilteredInMemoryTableStream::ApplyFilter(
       continue;
     }
 
-    if (absl::holds_alternative<ColumnRange>(internal_filter) &&
-        absl::get<ColumnRange>(internal_filter).column_family ==
-            cf_stream->column_family_name()) {
+    if (absl::holds_alternative<ColumnRange>(internal_filter)) {
       cf_stream->ApplyFilter(internal_filter);
     }
 
@@ -1343,54 +1339,8 @@ bool FilteredInMemoryTableStream::ApplyFilter(
   return true;
 }
 
-std::vector<CellStream> FilteredInMemoryTableStream::CreateCellStreams(
-    std::vector<std::unique_ptr<AbstractCellStreamImpl>> cf_streams) {
-  std::vector<CellStream> res;
-  res.reserve(cf_streams.size());
-  for (auto& stream : cf_streams) {
-    res.emplace_back(std::move(stream));
-  }
-  return res;
-}
-
-bool FilteredPersistentTableStream::ApplyFilter(
-    InternalFilter const& internal_filter) {
-  if (!absl::holds_alternative<FamilyNameRegex>(internal_filter) &&
-      !absl::holds_alternative<ColumnRange>(internal_filter)) {
-    return MergeCellStreams::ApplyFilter(internal_filter);
-  }
-  // internal_filter is either FamilyNameRegex or ColumnRange
-  for (auto stream_it = unfinished_streams_.begin();
-       stream_it != unfinished_streams_.end();) {
-    auto* cf_stream = static_cast<FilteredPersistentColumnFamilyStream*>(
-        &(*stream_it)->impl());
-    assert(cf_stream);
-
-    if ((absl::holds_alternative<FamilyNameRegex>(internal_filter) &&
-         !re2::RE2::PartialMatch(
-             cf_stream->column_family_name(),
-             *absl::get<FamilyNameRegex>(internal_filter).regex)) ||
-        (absl::holds_alternative<ColumnRange>(internal_filter) &&
-         absl::get<ColumnRange>(internal_filter).column_family !=
-             cf_stream->column_family_name())) {
-      stream_it = unfinished_streams_.erase(stream_it);
-      continue;
-    }
-
-    if (absl::holds_alternative<ColumnRange>(internal_filter) &&
-        absl::get<ColumnRange>(internal_filter).column_family ==
-            cf_stream->column_family_name()) {
-      cf_stream->ApplyFilter(internal_filter);
-    }
-
-    stream_it++;
-  }
-
-  return true;
-}
-
-std::vector<CellStream> FilteredPersistentTableStream::CreateCellStreams(
-    std::vector<std::unique_ptr<AbstractCellStreamImpl>> cf_streams) {
+std::vector<CellStream> FilteredTableStream::CreateCellStreams(
+    std::vector<std::unique_ptr<FilteredColumnFamilyStream>> cf_streams) {
   std::vector<CellStream> res;
   res.reserve(cf_streams.size());
   for (auto& stream : cf_streams) {
