@@ -51,14 +51,14 @@ TEST(KeyCoderTest, KeySortingWorks) {
   EXPECT_LT(row_a, row_b);
 }
 
-TEST(KeyCoderTest, PartialEncodeMatchesPrefix) {
+TEST(KeyCoderTest, ColumnPrefixMatchesEncode) {
   std::string row = "row_key";
   std::string col = "col_qual";
   uint64_t ts = 12345;
 
   auto full = KeyCoder::Encode(row, col, ts);
-  auto partial = KeyCoder::PartialEncode(row, col);
-  EXPECT_THAT(full, testing::StartsWith(partial));
+  auto prefix = KeyCoder::ColumnPrefix(row, col);
+  EXPECT_THAT(full, testing::StartsWith(prefix));
 }
 
 TEST(KeyCoderTest, RejectInvalidKeys) {

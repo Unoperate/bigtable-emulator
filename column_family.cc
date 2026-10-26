@@ -31,6 +31,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -39,9 +40,20 @@ namespace cloud {
 namespace bigtable {
 namespace emulator {
 namespace {
-std::string const kUpperBound =
-    std::string({KeyCoder::kSeparator, KeyCoder::kExistingEsc});
-}  // anonymous namespace
+
+std::string RowRangeStartKey(StringRangeSet::Range const& range) {
+  return range.start_open()
+             ? KeyCoder::OpenRowRangeStart(range.start_finite())
+             : KeyCoder::ClosedRowRangeStart(range.start_finite());
+}
+
+std::string ColumnRangeStartKey(std::string_view row,
+                                StringRangeSet::Range const& range) {
+  return range.start_open() ? KeyCoder::NextColumn(row, range.start_finite())
+                            : KeyCoder::ColumnPrefix(row, range.start_finite());
+}
+
+}  // namespace
 
 StatusOr<ReadModifyWriteCellResult> ColumnRow::ReadModifyWrite(
     std::int64_t inc_value) {
@@ -580,10 +592,9 @@ bool FilteredPersistentColumnFamilyStream::Next(NextMode mode) {
     it_->Next();
   } else if (mode == NextMode::kColumn) {
     it_->Seek(
-        KeyCoder::PartialEncode(curr_decoded_key_.row, curr_decoded_key_.col) +
-        kUpperBound);
+        KeyCoder::NextColumn(curr_decoded_key_.row, curr_decoded_key_.col));
   } else if (mode == NextMode::kRow) {
-    it_->Seek(curr_decoded_key_.row + kUpperBound);
+    it_->Seek(KeyCoder::NextRow(curr_decoded_key_.row));
   } else {
     return false;
   }
@@ -617,25 +628,18 @@ bool FilteredPersistentColumnFamilyStream::JumpToNextValid() {
     if (row_filter_pos_->IsAboveEnd(decoded.row)) {
       ++row_filter_pos_;
       if (row_filter_pos_ == r_ranges.end()) return false;
-      it_->Seek(row_filter_pos_->start_finite());
+      it_->Seek(RowRangeStartKey(*row_filter_pos_));
       continue;
     }
 
     if (row_filter_pos_->IsBelowStart(decoded.row)) {
-      it_->Seek(row_filter_pos_->start_finite());
-
-      if (it_->Valid()) {
-        auto new_decoded = KeyCoder::Decode(it_->key().ToString()).value();
-        if (row_filter_pos_->IsBelowStart(new_decoded.row)) {
-          it_->Next();
-        }
-      }
+      it_->Seek(RowRangeStartKey(*row_filter_pos_));
       continue;
     }
 
     if (decoded.row != current_row_key_tracker_) {
       if (!MatchesAll(decoded.row, row_regexes_)) {
-        it_->Seek(decoded.row + kUpperBound);
+        it_->Seek(KeyCoder::NextRow(decoded.row));
         continue;
       }
 
@@ -646,31 +650,28 @@ bool FilteredPersistentColumnFamilyStream::JumpToNextValid() {
     }
 
     if (col_filter_pos_ == c_ranges.end()) {
-      it_->Seek(decoded.row + kUpperBound);
+      it_->Seek(KeyCoder::NextRow(decoded.row));
       continue;
     }
 
     if (col_filter_pos_->IsAboveEnd(decoded.col)) {
       ++col_filter_pos_;
       if (col_filter_pos_ == c_ranges.end()) {
-        it_->Seek(decoded.row + kUpperBound);
+        it_->Seek(KeyCoder::NextRow(decoded.row));
       } else {
-        it_->Seek(KeyCoder::PartialEncode(decoded.row,
-                                          col_filter_pos_->start_finite()));
+        it_->Seek(ColumnRangeStartKey(decoded.row, *col_filter_pos_));
       }
       continue;
     }
 
     if (col_filter_pos_->IsBelowStart(decoded.col)) {
-      it_->Seek(KeyCoder::PartialEncode(decoded.row,
-                                        col_filter_pos_->start_finite()));
+      it_->Seek(ColumnRangeStartKey(decoded.row, *col_filter_pos_));
       continue;
     }
 
     if (decoded.col != current_col_key_tracker_) {
       if (!MatchesAll(decoded.col, column_regexes_)) {
-        it_->Seek(KeyCoder::PartialEncode(decoded.row, decoded.col) +
-                  kUpperBound);
+        it_->Seek(KeyCoder::NextColumn(decoded.row, decoded.col));
         continue;
       }
 
@@ -679,8 +680,7 @@ bool FilteredPersistentColumnFamilyStream::JumpToNextValid() {
     }
 
     if (ts_filter_pos_ == t_ranges.rend()) {
-      it_->Seek(KeyCoder::PartialEncode(decoded.row, decoded.col) +
-                kUpperBound);
+      it_->Seek(KeyCoder::NextColumn(decoded.row, decoded.col));
       continue;
     }
 
@@ -710,9 +710,7 @@ bool FilteredPersistentColumnFamilyStream::JumpToNextValid() {
         it_->Seek(KeyCoder::Encode(decoded.row, decoded.col,
                                    ts_filter_pos_->end().count()));
       } else {
-        auto new_decoded = KeyCoder::Decode(it_->key().ToString()).value();
-        it_->Seek(KeyCoder::PartialEncode(decoded.row, decoded.col) +
-                  kUpperBound);
+        it_->Seek(KeyCoder::NextColumn(decoded.row, decoded.col));
       }
       continue;
     }
@@ -740,7 +738,7 @@ void FilteredPersistentColumnFamilyStream::InitializeIfNeeded() const {
     return;
   }
 
-  it_->Seek(row_filter_pos_->start_finite());
+  it_->Seek(RowRangeStartKey(*row_filter_pos_));
   const_cast<FilteredPersistentColumnFamilyStream*>(this)->JumpToNextValid();
 }
 
@@ -823,21 +821,9 @@ bool PersistentColumnFamily::RowKeyExists(std::string const& row_key) {
   auto it = std::unique_ptr<rocksdb::Iterator>(
       db_->NewIterator(rocksdb::ReadOptions(), handle_.get()));
 
-  it->Seek(row_key);
-  if (!it->Valid()) {
-    return false;
-  }
-
-  auto key = it->key();
-  auto res = KeyCoder::Decode(key.ToString());
-  if (!res.ok()) {
-    return false;
-  }
-
-  if (res.value().row == row_key) {
-    return true;
-  }
-  return false;
+  auto const row_prefix = KeyCoder::RowPrefix(row_key);
+  it->Seek(row_prefix);
+  return it->Valid() && it->key().starts_with(row_prefix);
 }
 
 }  // namespace emulator

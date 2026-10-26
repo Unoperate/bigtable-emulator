@@ -174,30 +174,19 @@ Status HasPersistentColumn(
   auto const& cf = std::static_pointer_cast<PersistentColumnFamily>(
       column_family_it->second);
 
-  auto encoded_key = KeyCoder::PartialEncode(row_key, column_qualifier);
+  auto const column_prefix = KeyCoder::ColumnPrefix(row_key, column_qualifier);
   auto iter = utilities->GetIterator(cf);
-  iter->Seek(encoded_key);
-  if (!iter->Valid()) {
-    return NotFoundError("row key not found in column family",
-                         GCP_ERROR_INFO()
-                             .WithMetadata("row key", row_key)
-                             .WithMetadata("column family", column_family));
+  iter->Seek(column_prefix);
+
+  if (!iter->Valid() || !iter->key().starts_with(column_prefix)) {
+    return NotFoundError(
+        "column not found in column family",
+        GCP_ERROR_INFO()
+            .WithMetadata("row key", row_key)
+            .WithMetadata("column family", column_family)
+            .WithMetadata("column qualifier", column_qualifier));
   }
 
-  auto key = iter->key();
-  auto decoded_key = KeyCoder::Decode(key.ToString());
-  if (decoded_key->row != row_key) {
-    return NotFoundError("no row found in column family",
-                         GCP_ERROR_INFO()
-                             .WithMetadata("column qualifier", column_qualifier)
-                             .WithMetadata("column family", column_family));
-  }
-  if (decoded_key->col != column_qualifier) {
-    return NotFoundError("no column found in column family",
-                         GCP_ERROR_INFO()
-                             .WithMetadata("column qualifier", column_qualifier)
-                             .WithMetadata("column family", column_family));
-  }
   return Status();
 }
 
@@ -254,43 +243,27 @@ StatusOr<std::map<std::chrono::milliseconds, std::string>> GetPersistentColumn(
   auto const& cf = std::static_pointer_cast<PersistentColumnFamily>(
       column_family_it->second);
 
-  auto partial_key = KeyCoder::PartialEncode(row_key, column_qualifier);
+  auto const column_prefix = KeyCoder::ColumnPrefix(row_key, column_qualifier);
   auto iter = utilities->GetIterator(cf);
-  iter->Seek(partial_key);
-  if (!iter->Valid()) {
-    return NotFoundError("row key not found in column family",
-                         GCP_ERROR_INFO()
-                             .WithMetadata("row key", row_key)
-                             .WithMetadata("column family", column_family));
-  }
-
-  auto decoded_key = KeyCoder::Decode(iter->key().ToString());
-  if (decoded_key->row != row_key) {
-    return NotFoundError("no row found in column family",
-                         GCP_ERROR_INFO()
-                             .WithMetadata("row key", row_key)
-                             .WithMetadata("column family", column_family));
-  }
-  if (decoded_key->col != column_qualifier) {
-    return NotFoundError("no column found in column family",
-                         GCP_ERROR_INFO()
-                             .WithMetadata("column qualifier", column_qualifier)
-                             .WithMetadata("column family", column_family));
-  }
+  iter->Seek(column_prefix);
 
   std::map<std::chrono::milliseconds, std::string> ret;
-  while (iter->Valid() && decoded_key->row == row_key &&
-         decoded_key->col == column_qualifier) {
-    auto ts = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::microseconds(decoded_key->timestamp));
-    ret.emplace(ts, iter->value().ToString());
-
-    iter->Next();
-    if (iter->Valid()) {
-      decoded_key = KeyCoder::Decode(iter->key().ToString());
-    }
+  for (; iter->Valid() && iter->key().starts_with(column_prefix);
+       iter->Next()) {
+    auto decoded = KeyCoder::Decode(iter->key().ToString());
+    if (!decoded) return decoded.status();
+    ret.emplace(std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::microseconds(decoded->timestamp)),
+                iter->value().ToString());
   }
-
+  if (ret.empty()) {
+    return NotFoundError(
+        "column not found in column family",
+        GCP_ERROR_INFO()
+            .WithMetadata("row key", row_key)
+            .WithMetadata("column family", column_family)
+            .WithMetadata("column qualifier", column_qualifier));
+  }
   return ret;
 }
 

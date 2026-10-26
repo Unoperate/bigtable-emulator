@@ -19,6 +19,7 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_format.h"
 #include "column_family.h"
+#include "key_coder.h"
 #include "table.h"
 #include "test_util.h"
 #include <google/bigtable/admin/v2/bigtable_table_admin.pb.h>
@@ -89,14 +90,9 @@ StatusOr<bool> HasPersistentRowBool(
   auto const& cf = std::static_pointer_cast<PersistentColumnFamily>(
       column_family_it->second);
   auto iter = utilities->GetIterator(cf);
-  iter->Seek(row_key);
-  if (!iter->Valid()) {
-    return false;
-  }
-  auto decoded_key = KeyCoder::Decode(iter->key().ToString()).value();
-  if (decoded_key.row != row_key) return false;
-
-  return true;
+  std::string const row_prefix = KeyCoder::RowPrefix(row_key);
+  iter->Seek(row_prefix);
+  return iter->Valid() && iter->key().starts_with(row_prefix);
 }
 
 TEST(InMemoryDropRowRange, DropAll) {

@@ -1,12 +1,12 @@
 #include "key_coder.h"
-#include <charconv>
+#include "google/cloud/internal/big_endian.h"
 
 namespace google {
 namespace cloud {
 namespace bigtable {
 namespace emulator {
 
-std::string KeyCoder::Encode(std::string const& row, std::string const& col,
+std::string KeyCoder::Encode(std::string_view row, std::string_view col,
                              uint64_t timestamp) {
   std::string buffer;
   AppendEscaped(buffer, row);
@@ -15,20 +15,56 @@ std::string KeyCoder::Encode(std::string const& row, std::string const& col,
   AppendEscaped(buffer, col);
   buffer.append({kSeparator, kEndEsc});
 
-  std::string encoded_ts = absl::StrFormat("%016x", ~timestamp);
-  buffer.append(encoded_ts);
+  buffer.append(google::cloud::internal::EncodeBigEndian(~timestamp));
 
   return buffer;
 }
 
-std::string KeyCoder::PartialEncode(std::string const& row,
-                                    std::string const& col) {
-  std::string buffer;
-  AppendEscaped(buffer, row);
-  buffer.append({kSeparator, kEndEsc});
-
+std::string KeyCoder::ColumnPrefix(std::string_view row, std::string_view col) {
+  std::string buffer = KeyCoder::RowPrefix(row);
   AppendEscaped(buffer, col);
+  buffer.append({kSeparator, kEndEsc});
+  return buffer;
+}
 
+std::string KeyCoder::NextRow(std::string_view row) {
+  return *KeyCoder::PrefixEnd(KeyCoder::RowPrefix(row));
+}
+
+std::string KeyCoder::NextColumn(std::string_view row, std::string_view col) {
+  return *KeyCoder::PrefixEnd(KeyCoder::ColumnPrefix(row, col));
+}
+
+std::string KeyCoder::ClosedRowRangeStart(std::string_view start) {
+  std::string buffer;
+  AppendEscaped(buffer, start);
+  return buffer;
+}
+
+std::string KeyCoder::ClosedRowRangeEnd(std::string_view end) {
+  return *KeyCoder::PrefixEnd(KeyCoder::RowPrefix(end));
+}
+
+std::string KeyCoder::OpenRowRangeStart(std::string_view start) {
+  return KeyCoder::ClosedRowRangeEnd(start);
+}
+
+std::string KeyCoder::OpenRowRangeEnd(std::string_view end) {
+  return KeyCoder::ClosedRowRangeStart(end);
+}
+
+std::string KeyCoder::RowPrefix(std::string_view row) {
+  std::string buffer = KeyCoder::ClosedRowRangeStart(row);
+  buffer.append({kSeparator, kEndEsc});
+  return buffer;
+}
+
+std::optional<std::string> KeyCoder::PrefixEnd(std::string_view prefix) {
+  std::string buffer(prefix);
+  while (!buffer.empty() && buffer.back() == '\xFF') buffer.pop_back();
+  if (buffer.empty()) return std::nullopt;
+  buffer.back() =
+      static_cast<char>(static_cast<unsigned char>(buffer.back()) + 1);
   return buffer;
 }
 
@@ -43,28 +79,20 @@ StatusOr<DecodeResult> KeyCoder::Decode(std::string_view full_key) {
   if (!res.ok()) return res.status();
   decode_result.col = res.value();
 
-  if (full_key.size() - pos != 16)
-    return InternalError("Received invalid key",
-                         GCP_ERROR_INFO().WithMetadata("key", full_key));
+  auto be_ts = google::cloud::internal::DecodeBigEndian<std::uint64_t>(
+      std::string(full_key.substr(pos)));
 
-  std::string_view ts_hex = full_key.substr(pos);
-  uint64_t be_ts;
-
-  auto [ptr, ec] =
-      std::from_chars(ts_hex.data(), ts_hex.data() + ts_hex.size(), be_ts, 16);
-
-  if (ec == std::errc()) {
-    decode_result.timestamp = ~be_ts;
-  } else {
+  if (!be_ts) {
     return InternalError(
-        "Failed to parse timestamp hex",
-        GCP_ERROR_INFO().WithMetadata("ts_hex", std::string(ts_hex)));
+        "Failed to decode timestamp: " + be_ts.status().message(),
+        GCP_ERROR_INFO());
   }
+  decode_result.timestamp = ~be_ts.value();
 
   return decode_result;
 }
 
-void KeyCoder::AppendEscaped(std::string& dest, std::string const& src) {
+void KeyCoder::AppendEscaped(std::string& dest, std::string_view src) {
   size_t pos = 0;
   while (true) {
     size_t sep_idx = src.find(kSeparator, pos);

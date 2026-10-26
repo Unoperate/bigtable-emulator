@@ -1,6 +1,7 @@
 #include "test_util.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
+#include "key_coder.h"
 #include "table.h"
 #include <google/bigtable/admin/v2/table.pb.h>
 #include <google/bigtable/v2/bigtable.pb.h>
@@ -134,43 +135,19 @@ Status HasPersistentCell(
   auto const& cf = std::static_pointer_cast<PersistentColumnFamily>(
       column_family_it->second);
 
-  auto encoded_key = KeyCoder::PartialEncode(row_key, column_qualifier);
+  auto const encoded_key = KeyCoder::Encode(
+      row_key, column_qualifier, static_cast<uint64_t>(timestamp_micros));
   auto iter = utilities->GetIterator(cf);
   iter->Seek(encoded_key);
-  if (!iter->Valid()) {
-    return NotFoundError("row key not found in column family",
-                         GCP_ERROR_INFO()
-                             .WithMetadata("row key", row_key)
-                             .WithMetadata("column family", column_family));
-  }
-
-  auto key = iter->key();
-  auto decoded_key = KeyCoder::Decode(key.ToString());
-  if (decoded_key->row != row_key) {
-    return NotFoundError("no row found in column family",
-                         GCP_ERROR_INFO()
-                             .WithMetadata("row key", row_key)
-                             .WithMetadata("column family", column_family));
-  }
-  if (decoded_key->col != column_qualifier) {
-    return NotFoundError("no column found in column family",
-                         GCP_ERROR_INFO()
-                             .WithMetadata("column qualifier", column_qualifier)
-                             .WithMetadata("column family", column_family));
-  }
-
-  while (iter->Valid() && decoded_key->row == row_key &&
-         decoded_key->col == column_qualifier) {
-    decoded_key = KeyCoder::Decode(iter->key().ToString());
-    if (decoded_key->timestamp == static_cast<uint64_t>(timestamp_micros))
-      break;
-    iter->Next();
-  }
-  if (decoded_key->timestamp != static_cast<uint64_t>(timestamp_micros)) {
+  if (!iter->Valid() || iter->key() != encoded_key) {
     return NotFoundError(
-        "timestamp not found",
-        GCP_ERROR_INFO().WithMetadata("expected timestamp",
-                                      absl::StrFormat("%d", timestamp_micros)));
+        "cell not found",
+        GCP_ERROR_INFO()
+            .WithMetadata("row key", row_key)
+            .WithMetadata("column family", column_family)
+            .WithMetadata("column qualifier", column_qualifier)
+            .WithMetadata("timestamp",
+                          absl::StrFormat("%d", timestamp_micros)));
   }
   if (iter->value().ToString() != value) {
     return NotFoundError("wrong value",
@@ -178,6 +155,7 @@ Status HasPersistentCell(
                              .WithMetadata("expected", value)
                              .WithMetadata("found", iter->value().ToString()));
   }
+
   return Status();
 }
 
@@ -221,18 +199,10 @@ Status HasPersistentRow(
   auto const& cf = std::static_pointer_cast<PersistentColumnFamily>(
       column_family_it->second);
   auto iter = utilities->GetIterator(cf);
-  iter->Seek(row_key);
-  if (!iter->Valid()) {
+  std::string const row_prefix = KeyCoder::RowPrefix(row_key);
+  iter->Seek(row_prefix);
+  if (!iter->Valid() || !iter->key().starts_with(row_prefix)) {
     return NotFoundError("row key not found in column family",
-                         GCP_ERROR_INFO()
-                             .WithMetadata("row key", row_key)
-                             .WithMetadata("column family", column_family));
-  }
-
-  auto key = iter->key();
-  auto decoded_key = KeyCoder::Decode(key.ToString());
-  if (decoded_key->row != row_key) {
-    return NotFoundError("no row found in column family",
                          GCP_ERROR_INFO()
                              .WithMetadata("row key", row_key)
                              .WithMetadata("column family", column_family));
