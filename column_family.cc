@@ -15,6 +15,7 @@
 #include "column_family.h"
 #include "google/cloud/internal/big_endian.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/throw_delegate.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_split.h"
@@ -528,12 +529,7 @@ void FilteredPersistentColumnFamilyStream::JumpToNextValid() const {
   auto const& t_ranges = timestamp_ranges_.disjoint_ranges();
 
   while (it_->Valid()) {
-    auto maybe_decoded = KeyCoder::Decode(it_->key().ToStringView());
-    if (!maybe_decoded) {
-      status_ = maybe_decoded.status();
-      break;
-    }
-    auto const& decoded = *maybe_decoded;
+    auto decoded = KeyCoder::Decode(it_->key().ToStringView()).value();
 
     // 1. Check if row filters need to be advanced.
     if (row_filter_pos_ == r_ranges.end()) break;
@@ -614,23 +610,18 @@ void FilteredPersistentColumnFamilyStream::JumpToNextValid() const {
       continue;
     }
 
-    curr_decoded_key_ = *std::move(maybe_decoded);
+    curr_decoded_key_ = std::move(decoded);
     curr_value_string_ = it_->value().ToString();
 
     cur_value_.reset();
     return;
   }
   if (!it_->status().ok()) {
-    status_ = InternalError(
+    google::cloud::internal::ThrowStatus(InternalError(
         "Failed to read column family: " + it_->status().ToString(),
-        GCP_ERROR_INFO().WithMetadata("column family", column_family_name_));
+        GCP_ERROR_INFO().WithMetadata("column family", column_family_name_)));
   }
   curr_decoded_key_ = absl::nullopt;
-}
-
-Status FilteredPersistentColumnFamilyStream::status() const {
-  InitializeIfNeeded();
-  return status_;
 }
 
 void FilteredPersistentColumnFamilyStream::InitializeIfNeeded() const {

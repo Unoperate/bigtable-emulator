@@ -743,9 +743,6 @@ StatusOr<std::size_t> PersistentTableOperations::GetRowCountEstimate() {
     ++stream;
     ++res;
   }
-  if (!stream.status().ok()) {
-    return stream.status();
-  }
   return res;
 }
 
@@ -1034,9 +1031,6 @@ Status Table::SampleRowKeys(
     row_size_estimate += stream->value().size();
     row_size_estimate += sizeof(stream->timestamp());
   }
-  if (!stream.status().ok()) {
-    return stream.status();
-  }
 
   if (!first_row_key.has_value()) {
     // No rows in the table
@@ -1076,9 +1070,6 @@ Status Table::SampleRowKeys(
     writer->Write(std::move(resp));
 
     wrote_a_sample = true;
-  }
-  if (!sampled_stream.status().ok()) {
-    return sampled_stream.status();
   }
 
   // Cloud bigtable client tests expect that, if they populated the
@@ -1411,9 +1402,6 @@ Table::CheckAndMutateRow(
   if (stream) {  // At least one cell/value found when filter is applied
     a_cell_is_found = true;
   }
-  if (!stream.status().ok()) {
-    return stream.status();
-  }
 
   Status status;
   if (a_cell_is_found) {
@@ -1490,10 +1478,6 @@ Status Table::ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
       std::cout << "HOW?" << std::endl;
       return AbortedError("Stream closed by the client.", GCP_ERROR_INFO());
     }
-  }
-
-  if (!stream.status().ok()) {
-    return stream.status();
   }
 
   if (!row_streamer.Flush(true)) {

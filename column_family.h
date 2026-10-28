@@ -690,7 +690,6 @@ class FilteredPersistentColumnFamilyStream : public FilteredColumnFamilyStream {
   bool HasValue() const override;
   CellView const& Value() const override;
   bool Next(NextMode mode) override;
-  Status status() const override;
 
  private:
   void InitializeIfNeeded() const;
@@ -717,7 +716,6 @@ class FilteredPersistentColumnFamilyStream : public FilteredColumnFamilyStream {
                    StringRangeSet::Range::StartLess>::const_iterator
       row_filter_pos_;
   mutable absl::optional<DecodeResult> curr_decoded_key_;
-  mutable Status status_;
 };
 
 }  // namespace emulator

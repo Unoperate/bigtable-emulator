@@ -120,7 +120,6 @@ class PersistentColumnFamilyStreamTest : public ::testing::Test {
           stream->value(),
       });
     }
-    EXPECT_STATUS_OK(stream.status());
     return cells;
   }
 };
