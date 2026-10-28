@@ -2015,8 +2015,7 @@ Status PersistentRowTransaction::DeleteFromColumn(
   for (cf_it->Seek(column_prefix);
        cf_it->Valid() && cf_it->key().starts_with(column_prefix);
        cf_it->Next()) {
-    auto decoded = KeyCoder::Decode(
-        std::string_view(cf_it->key().data(), cf_it->key().size()));
+    auto decoded = KeyCoder::Decode(cf_it->key().ToStringView());
     if (!decoded) {
       return InternalError(
           "Failed to delete from column: " + decoded.status().message(),
@@ -2235,8 +2234,7 @@ PersistentRowTransaction::ReadModifyWriteRow(
       continue;
     }
 
-    auto maybe_decoded = KeyCoder::Decode(
-        std::string_view(cf_it->key().data(), cf_it->key().size()));
+    auto maybe_decoded = KeyCoder::Decode(cf_it->key().ToStringView());
     if (!maybe_decoded) {
       return InternalError(
           "Failed to read modify row: " + maybe_decoded.status().message(),
@@ -2269,8 +2267,8 @@ PersistentRowTransaction::ReadModifyWriteRow(
     if (decoded_key.timestamp > system_micros) {
       result_timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::microseconds(decoded_key.timestamp));
-      status = txn_->Put(column_family->GetRaw(), cf_it->key().ToString(),
-                         value);
+      status =
+          txn_->Put(column_family->GetRaw(), cf_it->key().ToString(), value);
       if (!status.ok()) {
         return get_error_status();
       }
