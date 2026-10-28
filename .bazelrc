@@ -33,8 +33,9 @@ build:macos --host_cxxopt=-std=c++17
 build --experimental_convenience_symlinks=ignore
 
 # RocksDB 9.11.2 misses `#include <cstdint>`, which GCC 15 no longer pulls in
-# transitively. Fixed upstream in v10.4; remove once rocksdb is upgraded.
-build --per_file_copt=external/rocksdb.*@-include,cstdint
+# transitively.
+build:linux --per_file_copt=external/rocksdb.*\\.cc$@-include,cstdint
+build:macos --per_file_copt=external/rocksdb.*\\.cc$@-include,cstdint
 
 # We mirror critical tarballs from several sources in case the canonical source
 # is temporarily unavailable, e.g., github.com being down. This option and flag
