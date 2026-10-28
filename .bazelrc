@@ -33,9 +33,10 @@ build:macos --host_cxxopt=-std=c++17
 build --experimental_convenience_symlinks=ignore
 
 # RocksDB 9.11.2 misses `#include <cstdint>`, which GCC 15 no longer pulls in
-# transitively.
-build:linux --per_file_copt=external/rocksdb.*\\.cc$@-include,cstdint
-build:macos --per_file_copt=external/rocksdb.*\\.cc$@-include,cstdint
+# transitively. Bazel 8 names the repo directory `rocksdb+` instead of
+# `rocksdb~`, so these paths must be updated when migrating to Bazel 8.
+build:linux --per_file_copt=external/rocksdb~/db/blob/blob_file_meta.cc,external/rocksdb~/db/write_batch_base.cc,external/rocksdb~/trace_replay/trace_record.cc,external/rocksdb~/trace_replay/trace_record_result.cc@-include,cstdint
+build:macos --per_file_copt=external/rocksdb~/db/blob/blob_file_meta.cc,external/rocksdb~/db/write_batch_base.cc,external/rocksdb~/trace_replay/trace_record.cc,external/rocksdb~/trace_replay/trace_record_result.cc@-include,cstdint
 
 # We mirror critical tarballs from several sources in case the canonical source
 # is temporarily unavailable, e.g., github.com being down. This option and flag
