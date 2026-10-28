@@ -61,7 +61,7 @@ std::string KeyCoder::RowPrefix(std::string_view row) {
 
 std::optional<std::string> KeyCoder::PrefixEnd(std::string_view prefix) {
   std::string buffer(prefix);
-  while (!buffer.empty() && buffer.back() == '\xFF') buffer.pop_back();
+  while (!buffer.empty() && buffer.back() == kExistingEsc) buffer.pop_back();
   if (buffer.empty()) return std::nullopt;
   ++buffer.back();
   return buffer;

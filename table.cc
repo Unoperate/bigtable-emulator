@@ -772,16 +772,20 @@ Status PersistentTableOperations::DropRowRange(
   for (auto& cf : column_families_) {
     auto cf_it = std::unique_ptr<rocksdb::Iterator>(
         txn->GetIterator(rocksdb::ReadOptions(), cf.second->GetRaw()));
-    cf_it->Seek(prefix);
-    while (cf_it->Valid() && cf_it->key().starts_with(prefix)) {
-      status = txn->Delete(cf.second->GetRaw(), cf_it->key());
+    std::vector<std::string> keys_to_delete;
+    for (cf_it->Seek(prefix);
+         cf_it->Valid() && cf_it->key().starts_with(prefix); cf_it->Next()) {
+      keys_to_delete.push_back(cf_it->key().ToString());
+    }
+
+    for (auto const& key : keys_to_delete) {
+      status = txn->Delete(cf.second->GetRaw(), key);
       if (!status.ok()) {
         txn->Rollback();
         return InternalError(
             "Failed to drop row range: " + status.ToString(),
             GCP_ERROR_INFO().WithMetadata("row key prefix", row_key_prefix));
       }
-      cf_it->Next();
     }
   }
 
@@ -2006,6 +2010,7 @@ Status PersistentRowTransaction::DeleteFromColumn(
   auto cf_it = std::unique_ptr<rocksdb::Iterator>(
       txn_->GetIterator(rocksdb::ReadOptions(), column_family->GetRaw()));
 
+  std::vector<std::string> keys_to_delete;
   for (cf_it->Seek(column_prefix);
        cf_it->Valid() && cf_it->key().starts_with(column_prefix);
        cf_it->Next()) {
@@ -2025,7 +2030,10 @@ Status PersistentRowTransaction::DeleteFromColumn(
         continue;
       if (decoded->timestamp < start_count) break;
     }
-    status = txn_->Delete(column_family->GetRaw(), cf_it->key());
+    keys_to_delete.push_back(cf_it->key().ToString());
+  }
+  for (auto const& key : keys_to_delete) {
+    status = txn_->Delete(column_family->GetRaw(), key);
     if (!status.ok()) {
       return InternalError("Failed to delete from column: " + status.ToString(),
                            GCP_ERROR_INFO());
@@ -2052,11 +2060,15 @@ Status PersistentRowTransaction::DeleteFromRow() {
 
     auto cf_it = std::unique_ptr<rocksdb::Iterator>(txn_->GetIterator(
         rocksdb::ReadOptions(), column_family.second->GetRaw()));
+    std::vector<std::string> keys_to_delete;
     for (cf_it->Seek(row_prefix);
          cf_it->Valid() && cf_it->key().starts_with(row_prefix);
          cf_it->Next()) {
       row_existed = true;
-      status = txn_->Delete(column_family.second->GetRaw(), cf_it->key());
+      keys_to_delete.push_back(cf_it->key().ToString());
+    }
+    for (auto const& key : keys_to_delete) {
+      status = txn_->Delete(column_family.second->GetRaw(), key);
       if (!status.ok()) {
         return InternalError(
             "Failed to delete from row: " + status.ToString(),
@@ -2108,10 +2120,14 @@ Status PersistentRowTransaction::DeleteFromFamily(
   bool row_key_found = false;
   auto cf_it = std::unique_ptr<rocksdb::Iterator>(
       txn_->GetIterator(rocksdb::ReadOptions(), column_family->GetRaw()));
+  std::vector<std::string> keys_to_delete;
   for (cf_it->Seek(row_prefix);
        cf_it->Valid() && cf_it->key().starts_with(row_prefix); cf_it->Next()) {
     row_key_found = true;
-    status = txn_->Delete(column_family->GetRaw(), cf_it->key());
+    keys_to_delete.push_back(cf_it->key().ToString());
+  }
+  for (auto const& key : keys_to_delete) {
+    status = txn_->Delete(column_family->GetRaw(), key);
     if (!status.ok()) {
       return InternalError(
           "Failed to delete from family: " + status.ToString(),
@@ -2187,7 +2203,7 @@ PersistentRowTransaction::ReadModifyWriteRow(
     cf_it->Seek(column_prefix);
 
     // 3. Main logic
-    uint64_t system_ms =
+    uint64_t system_micros =
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch())
             .count() *
@@ -2200,17 +2216,18 @@ PersistentRowTransaction::ReadModifyWriteRow(
         value =
             google::cloud::internal::EncodeBigEndian(rule.increment_amount());
       }
-      status = txn_->Put(column_family->GetRaw(),
-                         KeyCoder::Encode(request.row_key(),
-                                          rule.column_qualifier(), system_ms),
-                         value);
+      status =
+          txn_->Put(column_family->GetRaw(),
+                    KeyCoder::Encode(request.row_key(), rule.column_qualifier(),
+                                     system_micros),
+                    value);
       if (!status.ok()) {
         return get_error_status();
       }
 
       auto result_timestamp =
           std::chrono::duration_cast<std::chrono::milliseconds>(
-              std::chrono::microseconds(system_ms));
+              std::chrono::microseconds(system_micros));
       tmp_families[rule.family_name()].SetCell(
           request.row_key(), rule.column_qualifier(), result_timestamp,
           std::move(value));
@@ -2247,8 +2264,8 @@ PersistentRowTransaction::ReadModifyWriteRow(
     auto const& decoded_key = maybe_decoded.value();
     auto result_timestamp =
         std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::microseconds(system_ms));
-    if (decoded_key.timestamp > system_ms) {
+            std::chrono::microseconds(system_micros));
+    if (decoded_key.timestamp > system_micros) {
       result_timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::microseconds(decoded_key.timestamp));
       status = txn_->Put(column_family->GetRaw(), cf_it->key(), value);
@@ -2257,7 +2274,7 @@ PersistentRowTransaction::ReadModifyWriteRow(
       }
     } else {
       std::string new_key = KeyCoder::Encode(
-          request.row_key(), rule.column_qualifier(), system_ms);
+          request.row_key(), rule.column_qualifier(), system_micros);
       status = txn_->Put(column_family->GetRaw(), new_key, value);
       if (!status.ok()) {
         return get_error_status();
