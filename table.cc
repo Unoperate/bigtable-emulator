@@ -2017,8 +2017,14 @@ Status PersistentRowTransaction::DeleteFromColumn(
           GCP_ERROR_INFO());
     }
     // Keys are sorted newest first.
-    if (decoded->timestamp >= end_count) continue;
-    if (decoded->timestamp < start_count) break;
+    if (delete_from_column.has_time_range()) {
+      // If we have the time range, but the end == 0, then it is interpreted
+      // as inf(), so we don't want to skip INT::MAX().
+      if (delete_from_column.time_range().end_timestamp_micros() != 0 &&
+          decoded->timestamp >= end_count)
+        continue;
+      if (decoded->timestamp < start_count) break;
+    }
     status = txn_->Delete(column_family->GetRaw(), cf_it->key());
     if (!status.ok()) {
       return InternalError("Failed to delete from column: " + status.ToString(),
@@ -2194,11 +2200,10 @@ PersistentRowTransaction::ReadModifyWriteRow(
         value =
             google::cloud::internal::EncodeBigEndian(rule.increment_amount());
       }
-      status = txn_->Put(
-          column_family->GetRaw(),
-          KeyCoder::Encode(request.row_key(), rule.column_qualifier(),
-                           system_ms),
-          value);
+      status = txn_->Put(column_family->GetRaw(),
+                         KeyCoder::Encode(request.row_key(),
+                                          rule.column_qualifier(), system_ms),
+                         value);
       if (!status.ok()) {
         return get_error_status();
       }

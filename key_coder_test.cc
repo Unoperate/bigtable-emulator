@@ -227,6 +227,8 @@ TEST(KeyCoderTest, PrefixEndValues) {
             std::optional<std::string>("a\x02"s));
   EXPECT_EQ(KeyCoder::PrefixEnd("a\xFE"s),
             std::optional<std::string>("a\xFF"s));
+  EXPECT_EQ(KeyCoder::PrefixEnd("a\x7F"s),
+            std::optional<std::string>("a\x80"s));
   EXPECT_EQ(KeyCoder::PrefixEnd("\0"s), std::optional<std::string>("\x01"s));
 }
 

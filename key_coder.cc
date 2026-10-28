@@ -63,8 +63,7 @@ std::optional<std::string> KeyCoder::PrefixEnd(std::string_view prefix) {
   std::string buffer(prefix);
   while (!buffer.empty() && buffer.back() == '\xFF') buffer.pop_back();
   if (buffer.empty()) return std::nullopt;
-  buffer.back() =
-      static_cast<char>(static_cast<unsigned char>(buffer.back()) + 1);
+  ++buffer.back();
   return buffer;
 }
 
