@@ -1923,7 +1923,9 @@ Status PersistentRowTransaction::AddToCell(
       txn_->GetIterator(rocksdb::ReadOptions(), raw_cf));
   it->Seek(column_prefix);
   std::string new_value = value;
+  absl::optional<std::string> old_key;
   if (it->Valid() && it->key().starts_with(column_prefix)) {
+    old_key = it->key().ToString();
     auto maybe_result =
         cf->update_cell_(it->value().ToString(), std::move(value));
     if (!maybe_result) {
@@ -1942,9 +1944,8 @@ Status PersistentRowTransaction::AddToCell(
         "Failed to add to cell: " + status.ToString(),
         GCP_ERROR_INFO().WithMetadata("mutation", add_to_cell.DebugString()));
   }
-  if (it->Valid() && it->key().starts_with(column_prefix) &&
-      it->key() != new_key) {
-    status = txn_->Delete(raw_cf, it->key());
+  if (old_key && *old_key != new_key) {
+    status = txn_->Delete(raw_cf, *old_key);
     if (!status.ok()) {
       return InternalError(
           "Failed to add to cell: " + status.ToString(),
@@ -2268,7 +2269,8 @@ PersistentRowTransaction::ReadModifyWriteRow(
     if (decoded_key.timestamp > system_micros) {
       result_timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::microseconds(decoded_key.timestamp));
-      status = txn_->Put(column_family->GetRaw(), cf_it->key(), value);
+      status = txn_->Put(column_family->GetRaw(), cf_it->key().ToString(),
+                         value);
       if (!status.ok()) {
         return get_error_status();
       }
