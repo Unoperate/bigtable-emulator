@@ -7,12 +7,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
-#include <functional>
 #include <initializer_list>
 #include <limits>
-#include <map>
 #include <memory>
+#include <ostream>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -26,13 +26,31 @@ using testing_util::chrono_literals::operator""_ms;
 bool const kOpen = true;
 bool const kClosed = false;
 
-class FilteredStreamTest : public ::testing::Test {
+struct StreamedCell {
+  std::string row;
+  std::string column;
+  std::chrono::milliseconds timestamp;
+  std::string value;
+
+  bool operator==(StreamedCell const& other) const {
+    return std::tie(row, column, timestamp, value) ==
+           std::tie(other.row, other.column, other.timestamp, other.value);
+  }
+};
+
+void PrintTo(StreamedCell const& cell, std::ostream* os) {
+  *os << "{" << cell.row << ", " << cell.column << ", "
+      << cell.timestamp.count() << "ms, " << cell.value << "}";
+}
+
+class PersistentColumnFamilyStreamTest : public ::testing::Test {
  protected:
   std::string table_path_;
   std::shared_ptr<rocksdb::TransactionDB> db_;
   std::shared_ptr<rocksdb::ColumnFamilyHandle> cf_;
   std::string const cf_name_ = "cf_test";
-  std::string const col_key_ = "col";
+  std::string const row_ = "row";
+  std::string const column_ = "col";
 
   void SetUp() override {
     auto unit_test = ::testing::UnitTest::GetInstance();
@@ -67,211 +85,170 @@ class FilteredStreamTest : public ::testing::Test {
     std::filesystem::remove_all("/tmp/filter_projects");
   }
 
-  void Populate(std::map<std::string, std::string> const& data) {
-    for (auto const& [q, v] : data) {
-      auto status = db_->Put(rocksdb::WriteOptions(), cf_.get(),
-                             KeyCoder::Encode(q, col_key_, 0), v);
-      ASSERT_TRUE(status.ok());
+  void Populate(std::vector<StreamedCell> const& cells) {
+    for (auto const& cell : cells) {
+      auto status = db_->Put(
+          rocksdb::WriteOptions(), cf_.get(),
+          KeyCoder::Encode(cell.row, cell.column, cell.timestamp.count()),
+          cell.value);
+      ASSERT_TRUE(status.ok()) << status.ToString();
     }
   }
 
-  void Populate(std::map<std::chrono::milliseconds, std::string,
-                         std::greater<>> const& data) {
-    for (auto const& [ts, v] : data) {
-      auto status =
-          db_->Put(rocksdb::WriteOptions(), cf_.get(),
-                   KeyCoder::Encode(col_key_, col_key_, ts.count()), v);
-      ASSERT_TRUE(status.ok());
-    }
+  InternalFilter ColumnRangeFilter(StringRangeSet::Range range) const {
+    return ColumnRange{cf_name_, std::move(range)};
   }
 
-  std::map<std::string, std::string> RunStream(
-      std::shared_ptr<StringRangeSet> const& filter) {
-    std::map<std::string, std::string> result_data;
-    auto stream = FilteredPersistentColumnFamilyStream(
-        cf_, cf_name_, db_, filter,
-        std::make_shared<rocksdb::ManagedSnapshot>(db_.get()));
-
-    while (stream.HasValue()) {
-      auto val = stream.Value();
-      result_data.emplace(val.row_key(), val.value());
-      stream.Next(NextMode::kCell);
-    }
-    return result_data;
-  }
-
-  std::vector<std::chrono::milliseconds> RunStream(
-      std::shared_ptr<TimestampRangeSet> const& filter) {
-    std::vector<std::chrono::milliseconds> result_data;
-
-    auto stream = FilteredPersistentColumnFamilyStream(
-        cf_, cf_name_, db_,
-        std::make_shared<StringRangeSet>(StringRangeSet::All()),
-        std::make_shared<rocksdb::ManagedSnapshot>(db_.get()));
-
-    for (auto r : filter->disjoint_ranges()) {
-      stream.ApplyFilter(InternalFilter(TimestampRange{.range = r}));
-    }
-    if (filter->disjoint_ranges().empty()) {
-      stream.ApplyFilter(InternalFilter(TimestampRange{
-          .range = TimestampRangeSet::Range(std::chrono::milliseconds(1),
-                                            std::chrono::milliseconds(1))}));
+  std::vector<StreamedCell> RunStream(
+      std::vector<InternalFilter> const& filters = {},
+      std::shared_ptr<StringRangeSet const> rows =
+          std::make_shared<StringRangeSet>(StringRangeSet::All()),
+      NextMode mode = NextMode::kCell) {
+    CellStream stream(std::make_unique<FilteredPersistentColumnFamilyStream>(
+        cf_, cf_name_, db_, std::move(rows),
+        std::make_shared<rocksdb::ManagedSnapshot>(db_.get())));
+    for (auto const& filter : filters) {
+      EXPECT_TRUE(stream.ApplyFilter(filter));
     }
 
-    while (stream.HasValue()) {
-      auto val = stream.Value();
-      result_data.push_back(val.timestamp());
-      stream.Next(NextMode::kCell);
+    std::vector<StreamedCell> cells;
+    for (; stream; stream.Next(mode)) {
+      cells.push_back({
+          stream->row_key(),
+          stream->column_qualifier(),
+          stream->timestamp(),
+          stream->value(),
+      });
     }
-    return result_data;
-  }
-
-  std::map<std::string, std::string> RunStream(
-      std::vector<std::shared_ptr<re2::RE2>> const& patterns) {
-    std::map<std::string, std::string> result_data;
-    auto stream = FilteredPersistentColumnFamilyStream(
-        cf_, cf_name_, db_,
-        std::make_shared<StringRangeSet>(StringRangeSet::All()),
-        std::make_shared<rocksdb::ManagedSnapshot>(db_.get()));
-
-    for (auto const& p : patterns) {
-      stream.ApplyFilter(InternalFilter(RowKeyRegex{.regex = p}));
-    }
-
-    while (stream.HasValue()) {
-      auto val = stream.Value();
-      result_data.emplace(val.row_key(), val.value());
-      stream.Next(NextMode::kCell);
-    }
-    return result_data;
+    EXPECT_STATUS_OK(stream.status());
+    return cells;
   }
 };
 
-static std::vector<std::string> keys(
-    std::map<std::string, std::string> const& m) {
+static std::vector<std::string> Rows(std::vector<StreamedCell> const& cells) {
   std::vector<std::string> res;
-  for (auto const& x : m) {
-    res.push_back(x.first);
+  for (auto const& cell : cells) {
+    res.push_back(cell.row);
   }
   return res;
 }
 
-TEST_F(FilteredStreamTest, NoStreamFilter) {
-  std::map<std::string, std::string> test_data{
-      {"zero", "0"}, {"one", "1"}, {"two", "2"}};
-
-  Populate(test_data);
-
-  auto filter = std::make_shared<StringRangeSet>(StringRangeSet::All());
-  auto result = RunStream(filter);
-
-  ASSERT_EQ(test_data, result);
+static std::vector<std::chrono::milliseconds> Timestamps(
+    std::vector<StreamedCell> const& cells) {
+  std::vector<std::chrono::milliseconds> res;
+  for (auto const& cell : cells) {
+    res.push_back(cell.timestamp);
+  }
+  return res;
 }
 
-TEST_F(FilteredStreamTest, EmptyStreamFilter) {
-  std::map<std::string, std::string> test_data{
-      {"zero", "0"}, {"one", "1"}, {"two", "2"}};
+static std::vector<InternalFilter> TimestampFilters(
+    TimestampRangeSet const& ranges) {
+  std::vector<InternalFilter> res;
+  for (auto const& range : ranges.disjoint_ranges()) {
+    res.emplace_back(TimestampRange{range});
+  }
+  return res;
+}
 
-  Populate(test_data);  // Populate, but filter is empty
+static std::vector<std::string> Columns(
+    std::vector<StreamedCell> const& cells) {
+  std::vector<std::string> res;
+  for (auto const& cell : cells) {
+    res.push_back(cell.column);
+  }
+  return res;
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, RowRangeAll) {
+  std::vector<StreamedCell> data{
+      {"one", column_, 0_ms, "1"},
+      {"two", column_, 0_ms, "2"},
+      {"zero", column_, 0_ms, "0"},
+  };
+  Populate(data);
+
+  auto filter = std::make_shared<StringRangeSet>(StringRangeSet::All());
+  auto result = RunStream({}, filter);
+
+  ASSERT_EQ(data, result);
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, RowRangeEmpty) {
+  std::vector<StreamedCell> data{
+      {"one", column_, 0_ms, "1"},
+      {"two", column_, 0_ms, "2"},
+      {"zero", column_, 0_ms, "0"},
+  };
+  Populate(data);  // Populate, but filter is empty
 
   auto filter = std::make_shared<StringRangeSet>(StringRangeSet::Empty());
-  auto result = RunStream(filter);
+  auto result = RunStream({}, filter);
 
   ASSERT_TRUE(result.empty());
 }
 
-TEST_F(FilteredStreamTest, OneStreamOpen) {
-  std::map<std::string, std::string> unfiltered{{"AA", "0"},   {"AAA", "0"},
-                                                {"AAAa", "0"}, {"AAAb", "0"},
-                                                {"AAB", "0"},  {"AAC", "0"}};
-  Populate(unfiltered);
+TEST_F(PersistentColumnFamilyStreamTest, RowRangeOpenExcludesBounds) {
+  std::vector<StreamedCell> data{
+      {"AA", column_, 0_ms, "0"},   {"AAA", column_, 0_ms, "0"},
+      {"AAAa", column_, 0_ms, "0"}, {"AAAb", column_, 0_ms, "0"},
+      {"AAB", column_, 0_ms, "0"},  {"AAC", column_, 0_ms, "0"},
+  };
+  Populate(data);
 
   auto range_set = StringRangeSet::Empty();
   range_set.Sum(StringRangeSet::Range("AAA", kOpen, "AAB", kOpen));
 
   auto filter = std::make_shared<StringRangeSet>(range_set);
-  auto result = RunStream(filter);
+  auto result = RunStream({}, filter);
   std::vector<std::string> expected{"AAAa", "AAAb"};
-  ASSERT_EQ(expected, keys(result));
+  ASSERT_EQ(expected, Rows(result));
 }
 
-TEST_F(FilteredStreamTest, OneStreamClosed) {
-  std::map<std::string, std::string> unfiltered{{"AA", "0"},   {"AAA", "0"},
-                                                {"AAAa", "0"}, {"AAAb", "0"},
-                                                {"AAB", "0"},  {"AAC", "0"}};
-  Populate(unfiltered);
+TEST_F(PersistentColumnFamilyStreamTest, RowRangeClosedIncludesBounds) {
+  std::vector<StreamedCell> data{
+      {"AA", column_, 0_ms, "0"},   {"AAA", column_, 0_ms, "0"},
+      {"AAAa", column_, 0_ms, "0"}, {"AAAb", column_, 0_ms, "0"},
+      {"AAB", column_, 0_ms, "0"},  {"AAC", column_, 0_ms, "0"},
+  };
+  Populate(data);
 
   auto range_set = StringRangeSet::Empty();
   range_set.Sum(StringRangeSet::Range("AAA", kClosed, "AAB", kClosed));
 
   auto filter = std::make_shared<StringRangeSet>(range_set);
-  auto result = RunStream(filter);
+  auto result = RunStream({}, filter);
   std::vector<std::string> expected{"AAA", "AAAa", "AAAb", "AAB"};
-  ASSERT_EQ(expected, keys(result));
+  ASSERT_EQ(expected, Rows(result));
 }
 
-TEST_F(FilteredStreamTest, NoEntriesAfterClosedStreamFilter) {
-  std::map<std::string, std::string> unfiltered{
-      {"AA", "0"}, {"AAA", "0"}, {"AAAa", "0"}, {"AAAb", "0"}};
-  Populate(unfiltered);
+TEST_F(PersistentColumnFamilyStreamTest, RowRangeBoundsOutsideData) {
+  std::vector<StreamedCell> data{
+      {"AAAa", column_, 0_ms, "0"},
+      {"AAAb", column_, 0_ms, "0"},
+  };
+  Populate(data);
 
-  auto range_set = StringRangeSet::Empty();
-  range_set.Sum(StringRangeSet::Range("AAA", kClosed, "AAB", kClosed));
+  auto closed = StringRangeSet::Empty();
+  closed.Sum(StringRangeSet::Range("AAA", kClosed, "AAB", kClosed));
+  ASSERT_EQ(data, RunStream({}, std::make_shared<StringRangeSet>(closed)));
 
-  auto filter = std::make_shared<StringRangeSet>(range_set);
-  auto result = RunStream(filter);
-  std::vector<std::string> expected{"AAA", "AAAa", "AAAb"};
-  ASSERT_EQ(expected, keys(result));
+  auto open = StringRangeSet::Empty();
+  open.Sum(StringRangeSet::Range("AAA", kOpen, "AAB", kOpen));
+  ASSERT_EQ(data, RunStream({}, std::make_shared<StringRangeSet>(open)));
 }
 
-TEST_F(FilteredStreamTest, NoEntriesAfterOpenStreamFilter) {
-  std::map<std::string, std::string> unfiltered{
-      {"AA", "0"}, {"AAA", "0"}, {"AAAa", "0"}, {"AAAb", "0"}};
-  Populate(unfiltered);
-
-  auto range_set = StringRangeSet::Empty();
-  range_set.Sum(StringRangeSet::Range("AAA", kOpen, "AAB", kOpen));
-
-  auto filter = std::make_shared<StringRangeSet>(range_set);
-  auto result = RunStream(filter);
-  std::vector<std::string> expected{"AAAa", "AAAb"};
-  ASSERT_EQ(expected, keys(result));
-}
-
-TEST_F(FilteredStreamTest, NoEntriesBeforeClosedStreamFilter) {
-  std::map<std::string, std::string> unfiltered{
-      {"AAA", "0"}, {"AAAa", "0"}, {"AAAb", "0"}, {"AAB", "0"}, {"AAC", "0"}};
-  Populate(unfiltered);
-
-  auto range_set = StringRangeSet::Empty();
-  range_set.Sum(StringRangeSet::Range("AAA", kClosed, "AAB", kClosed));
-
-  auto filter = std::make_shared<StringRangeSet>(range_set);
-  auto result = RunStream(filter);
-  std::vector<std::string> expected{"AAA", "AAAa", "AAAb", "AAB"};
-  ASSERT_EQ(expected, keys(result));
-}
-
-TEST_F(FilteredStreamTest, NoEntriesBeforeOpenStreamFilter) {
-  std::map<std::string, std::string> unfiltered{
-      {"AAAa", "0"}, {"AAAb", "0"}, {"AAB", "0"}, {"AAC", "0"}};
-  Populate(unfiltered);
-
-  auto range_set = StringRangeSet::Empty();
-  range_set.Sum(StringRangeSet::Range("AAA", kOpen, "AAB", kOpen));
-
-  auto filter = std::make_shared<StringRangeSet>(range_set);
-  auto result = RunStream(filter);
-  std::vector<std::string> expected{"AAAa", "AAAb"};
-  ASSERT_EQ(expected, keys(result));
-}
-
-TEST_F(FilteredStreamTest, MultipleStreamFilters) {
-  std::map<std::string, std::string> unfiltered{
-      {"AA", "0"},   {"AAA", "0"}, {"AAAa", "0"}, {"AAAb", "0"}, {"AAB", "0"},
-      {"AAC", "0"},  {"BB", "0"},  {"BBB", "0"},  {"BBBb", "0"}, {"CCCa", "0"},
-      {"CCCb", "0"}, {"CCD", "0"}, {"CCE", "0"}};
-  Populate(unfiltered);
+TEST_F(PersistentColumnFamilyStreamTest, RowRangeMultipleDisjoint) {
+  std::vector<StreamedCell> data{
+      {"AA", column_, 0_ms, "0"},   {"AAA", column_, 0_ms, "0"},
+      {"AAAa", column_, 0_ms, "0"}, {"AAAb", column_, 0_ms, "0"},
+      {"AAB", column_, 0_ms, "0"},  {"AAC", column_, 0_ms, "0"},
+      {"BB", column_, 0_ms, "0"},   {"BBB", column_, 0_ms, "0"},
+      {"BBBb", column_, 0_ms, "0"}, {"CCCa", column_, 0_ms, "0"},
+      {"CCCb", column_, 0_ms, "0"}, {"CCD", column_, 0_ms, "0"},
+      {"CCE", column_, 0_ms, "0"},
+  };
+  Populate(data);
 
   auto range_set = StringRangeSet::Empty();
   range_set.Sum(StringRangeSet::Range("AAA", kOpen, "AAB", kClosed));
@@ -279,139 +256,460 @@ TEST_F(FilteredStreamTest, MultipleStreamFilters) {
   range_set.Sum(StringRangeSet::Range("CCC", kClosed, "CCD", kOpen));
 
   auto filter = std::make_shared<StringRangeSet>(range_set);
-  auto result = RunStream(filter);
-  std::vector<std::string> expected{"AAAa", "AAAb", "AAB", "BBB",
-                                    "BBBb", "CCCa", "CCCb"};
-  ASSERT_EQ(expected, keys(result));
-}
-
-TEST_F(FilteredStreamTest, NoTimestampFilter) {
-  std::map<std::chrono::milliseconds, std::string, std::greater<>> unfiltered{
-      {0_ms, "0"}, {1_ms, "1"}, {2_ms, "2"}};
-  Populate(unfiltered);
-
-  auto ts_set = std::make_shared<TimestampRangeSet>(TimestampRangeSet::All());
-  auto result = RunStream(ts_set);
-  ASSERT_EQ(std::vector<std::chrono::milliseconds>({2_ms, 1_ms, 0_ms}), result);
-}
-
-TEST_F(FilteredStreamTest, EmptyTimestampFilter) {
-  std::map<std::chrono::milliseconds, std::string, std::greater<>> unfiltered{
-      {0_ms, "0"}, {1_ms, "1"}, {2_ms, "2"}};
-  Populate(unfiltered);
-
-  auto ts_set = std::make_shared<TimestampRangeSet>(TimestampRangeSet::Empty());
-  auto result = RunStream(ts_set);
-  ASSERT_EQ(std::vector<std::chrono::milliseconds>(), result);
-}
-
-TEST_F(FilteredStreamTest, FiniteTimestampRange) {
-  std::map<std::chrono::milliseconds, std::string, std::greater<>> unfiltered{
-      {0_ms, "0"}, {1_ms, "0"}, {2_ms, "0"}, {3_ms, "0"}, {4_ms, "0"}};
-  Populate(unfiltered);
-
-  auto ts_set = std::make_shared<TimestampRangeSet>(TimestampRangeSet::Empty());
-  ts_set->Sum(TimestampRangeSet::Range(1_ms, 3_ms));
-  auto result = RunStream(ts_set);
-  ASSERT_EQ(std::vector<std::chrono::milliseconds>({2_ms, 1_ms}), result);
-}
-
-TEST_F(FilteredStreamTest, InfiniteTimestampRange) {
-  std::map<std::chrono::milliseconds, std::string, std::greater<>> unfiltered{
-      {0_ms, "0"}, {1_ms, "0"}, {2_ms, "0"}, {3_ms, "0"}, {4_ms, "0"}};
-  Populate(unfiltered);
-
-  auto ts_set = std::make_shared<TimestampRangeSet>(TimestampRangeSet::Empty());
-  ts_set->Sum(TimestampRangeSet::Range(1_ms, 0_ms));
-  auto result = RunStream(ts_set);
-  ASSERT_EQ(std::vector<std::chrono::milliseconds>({4_ms, 3_ms, 2_ms, 1_ms}),
-            result);
-}
-
-TEST_F(FilteredStreamTest, MultipleJointTimestampFilters) {
-  std::map<std::chrono::milliseconds, std::string, std::greater<>> unfiltered{
-      {0_ms, "0"},  {1_ms, "0"},  {2_ms, "0"},  {3_ms, "0"},
-      {4_ms, "0"},  {5_ms, "0"},  {6_ms, "0"},  {7_ms, "0"},
-      {8_ms, "0"},  {9_ms, "0"},  {10_ms, "0"}, {11_ms, "0"},
-      {12_ms, "0"}, {13_ms, "0"}, {14_ms, "0"}, {15_ms, "0"},
+  auto result = RunStream({}, filter);
+  std::vector<std::string> expected{
+      "AAAa", "AAAb", "AAB", "BBB", "BBBb", "CCCa", "CCCb",
   };
-  Populate(unfiltered);
+  ASSERT_EQ(expected, Rows(result));
+}
 
-  auto ts_set = std::make_shared<TimestampRangeSet>(TimestampRangeSet::Empty());
-  ts_set->Sum(TimestampRangeSet::Range(1_ms, 3_ms));
-  ts_set->Sum(TimestampRangeSet::Range(3_ms, 5_ms));
-  ts_set->Sum(TimestampRangeSet::Range(5_ms, 8_ms));
+TEST_F(PersistentColumnFamilyStreamTest, ColumnRangeAll) {
+  std::vector<StreamedCell> data{
+      {row_, "one", 0_ms, "1"},
+      {row_, "two", 0_ms, "2"},
+      {row_, "zero", 0_ms, "0"},
+  };
+  Populate(data);
 
-  auto result = RunStream(ts_set);
+  auto result = RunStream({
+      ColumnRangeFilter(StringRangeSet::Range(
+          "", kClosed, StringRangeSet::Range::Infinity{}, kClosed)),
+  });
+
+  ASSERT_EQ(data, result);
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, ColumnRangeEmpty) {
+  std::vector<StreamedCell> data{
+      {row_, "one", 0_ms, "1"},
+      {row_, "two", 0_ms, "2"},
+      {row_, "zero", 0_ms, "0"},
+  };
+  Populate(data);
+
+  auto result = RunStream(
+      {ColumnRangeFilter(StringRangeSet::Range("one", kClosed, "one", kOpen))});
+  ASSERT_TRUE(result.empty());
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, ColumnRangeOpenExcludesBounds) {
+  std::vector<StreamedCell> data{
+      {row_, "AA", 0_ms, "0"},   {row_, "AAA", 0_ms, "0"},
+      {row_, "AAAa", 0_ms, "0"}, {row_, "AAAb", 0_ms, "0"},
+      {row_, "AAB", 0_ms, "0"},  {row_, "AAC", 0_ms, "0"},
+  };
+  Populate(data);
+
+  auto result = RunStream(
+      {ColumnRangeFilter(StringRangeSet::Range("AAA", kOpen, "AAB", kOpen))});
+  std::vector<std::string> expected{"AAAa", "AAAb"};
+  ASSERT_EQ(expected, Columns(result));
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, ColumnRangeClosedIncludesBounds) {
+  std::vector<StreamedCell> data{
+      {row_, "AA", 0_ms, "0"},   {row_, "AAA", 0_ms, "0"},
+      {row_, "AAAa", 0_ms, "0"}, {row_, "AAAb", 0_ms, "0"},
+      {row_, "AAB", 0_ms, "0"},  {row_, "AAC", 0_ms, "0"},
+  };
+  Populate(data);
+
+  auto result = RunStream({
+      ColumnRangeFilter(StringRangeSet::Range("AAA", kClosed, "AAB", kClosed)),
+  });
+  std::vector<std::string> expected{"AAA", "AAAa", "AAAb", "AAB"};
+  ASSERT_EQ(expected, Columns(result));
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, ColumnRangeBoundsOutsideData) {
+  std::vector<StreamedCell> data{
+      {row_, "AAAa", 0_ms, "0"},
+      {row_, "AAAb", 0_ms, "0"},
+  };
+  Populate(data);
+
+  ASSERT_EQ(data, RunStream({ColumnRangeFilter(
+                      StringRangeSet::Range("AAA", kClosed, "AAB", kClosed))}));
+  ASSERT_EQ(data, RunStream({ColumnRangeFilter(
+                      StringRangeSet::Range("AAA", kOpen, "AAB", kOpen))}));
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, ColumnRangesIntersect) {
+  std::vector<StreamedCell> data{
+      {row_, "AA", 0_ms, "0"},   {row_, "AAA", 0_ms, "0"},
+      {row_, "AAAa", 0_ms, "0"}, {row_, "AAAb", 0_ms, "0"},
+      {row_, "AAB", 0_ms, "0"},  {row_, "AAC", 0_ms, "0"},
+  };
+  Populate(data);
+
+  auto result = RunStream({
+      ColumnRangeFilter(StringRangeSet::Range("AA", kClosed, "AAB", kOpen)),
+      ColumnRangeFilter(StringRangeSet::Range("AAAa", kClosed, "AAC", kClosed)),
+  });
+  std::vector<std::string> expected{"AAAa", "AAAb"};
+  ASSERT_EQ(expected, Columns(result));
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, TimestampRangeAll) {
+  std::vector<StreamedCell> data{
+      {row_, column_, 2_ms, "2"},
+      {row_, column_, 1_ms, "1"},
+      {row_, column_, 0_ms, "0"},
+  };
+  Populate(data);
+
+  auto result = RunStream(TimestampFilters(TimestampRangeSet::All()));
+  ASSERT_EQ(std::vector<std::chrono::milliseconds>({2_ms, 1_ms, 0_ms}),
+            Timestamps(result));
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, TimestampRangeEmpty) {
+  std::vector<StreamedCell> data{
+      {row_, column_, 2_ms, "2"},
+      {row_, column_, 1_ms, "1"},
+      {row_, column_, 0_ms, "0"},
+  };
+  Populate(data);
+
+  auto result =
+      RunStream({TimestampRange{TimestampRangeSet::Range(1_ms, 1_ms)}});
+  ASSERT_EQ(std::vector<std::chrono::milliseconds>(), Timestamps(result));
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, TimestampRangeFiniteEndExclusive) {
+  std::vector<StreamedCell> data{
+      {row_, column_, 4_ms, "0"}, {row_, column_, 3_ms, "0"},
+      {row_, column_, 2_ms, "0"}, {row_, column_, 1_ms, "0"},
+      {row_, column_, 0_ms, "0"},
+  };
+  Populate(data);
+
+  auto ts_set = TimestampRangeSet::Empty();
+  ts_set.Sum(TimestampRangeSet::Range(1_ms, 3_ms));
+  auto result = RunStream(TimestampFilters(ts_set));
+  ASSERT_EQ(std::vector<std::chrono::milliseconds>({2_ms, 1_ms}),
+            Timestamps(result));
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, TimestampRangeUnboundedEnd) {
+  std::vector<StreamedCell> data{
+      {row_, column_, 4_ms, "0"}, {row_, column_, 3_ms, "0"},
+      {row_, column_, 2_ms, "0"}, {row_, column_, 1_ms, "0"},
+      {row_, column_, 0_ms, "0"},
+  };
+  Populate(data);
+
+  auto ts_set = TimestampRangeSet::Empty();
+  ts_set.Sum(TimestampRangeSet::Range(1_ms, 0_ms));
+  auto result = RunStream(TimestampFilters(ts_set));
+  ASSERT_EQ(std::vector<std::chrono::milliseconds>({4_ms, 3_ms, 2_ms, 1_ms}),
+            Timestamps(result));
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, TimestampRangesAdjacentMerge) {
+  std::vector<StreamedCell> data{
+      {row_, column_, 15_ms, "0"}, {row_, column_, 14_ms, "0"},
+      {row_, column_, 13_ms, "0"}, {row_, column_, 12_ms, "0"},
+      {row_, column_, 11_ms, "0"}, {row_, column_, 10_ms, "0"},
+      {row_, column_, 9_ms, "0"},  {row_, column_, 8_ms, "0"},
+      {row_, column_, 7_ms, "0"},  {row_, column_, 6_ms, "0"},
+      {row_, column_, 5_ms, "0"},  {row_, column_, 4_ms, "0"},
+      {row_, column_, 3_ms, "0"},  {row_, column_, 2_ms, "0"},
+      {row_, column_, 1_ms, "0"},  {row_, column_, 0_ms, "0"},
+  };
+  Populate(data);
+
+  auto ts_set = TimestampRangeSet::Empty();
+  ts_set.Sum(TimestampRangeSet::Range(1_ms, 3_ms));
+  ts_set.Sum(TimestampRangeSet::Range(3_ms, 5_ms));
+  ts_set.Sum(TimestampRangeSet::Range(5_ms, 8_ms));
+
+  auto result = RunStream(TimestampFilters(ts_set));
   ASSERT_EQ(std::vector<std::chrono::milliseconds>(
                 {7_ms, 6_ms, 5_ms, 4_ms, 3_ms, 2_ms, 1_ms}),
-            result);
+            Timestamps(result));
 }
 
-TEST_F(FilteredStreamTest, MultipleDisjointTimestampFilters) {
-  std::map<std::chrono::milliseconds, std::string, std::greater<>> unfiltered{
-      {0_ms, "0"},  {1_ms, "0"},  {2_ms, "0"},  {3_ms, "0"},
-      {4_ms, "0"},  {5_ms, "0"},  {6_ms, "0"},  {7_ms, "0"},
-      {8_ms, "0"},  {9_ms, "0"},  {10_ms, "0"}, {11_ms, "0"},
-      {12_ms, "0"}, {13_ms, "0"}, {14_ms, "0"}, {15_ms, "0"},
+TEST_F(PersistentColumnFamilyStreamTest, TimestampFiltersIntersect) {
+  std::vector<StreamedCell> data{
+      {row_, column_, 15_ms, "0"}, {row_, column_, 14_ms, "0"},
+      {row_, column_, 13_ms, "0"}, {row_, column_, 12_ms, "0"},
+      {row_, column_, 11_ms, "0"}, {row_, column_, 10_ms, "0"},
+      {row_, column_, 9_ms, "0"},  {row_, column_, 8_ms, "0"},
+      {row_, column_, 7_ms, "0"},  {row_, column_, 6_ms, "0"},
+      {row_, column_, 5_ms, "0"},  {row_, column_, 4_ms, "0"},
+      {row_, column_, 3_ms, "0"},  {row_, column_, 2_ms, "0"},
+      {row_, column_, 1_ms, "0"},  {row_, column_, 0_ms, "0"},
   };
-  Populate(unfiltered);
+  Populate(data);
 
-  auto ts_set = std::make_shared<TimestampRangeSet>(TimestampRangeSet::Empty());
-  ts_set->Sum(TimestampRangeSet::Range(1_ms, 3_ms));
-  ts_set->Sum(TimestampRangeSet::Range(3_ms, 5_ms));
-  ts_set->Sum(TimestampRangeSet::Range(6_ms, 8_ms));
+  auto ts_set = TimestampRangeSet::Empty();
+  ts_set.Sum(TimestampRangeSet::Range(1_ms, 3_ms));
+  ts_set.Sum(TimestampRangeSet::Range(3_ms, 5_ms));
+  ts_set.Sum(TimestampRangeSet::Range(6_ms, 8_ms));
 
-  auto result = RunStream(ts_set);
-  ASSERT_EQ(std::vector<std::chrono::milliseconds>({}), result);
+  auto result = RunStream(TimestampFilters(ts_set));
+  ASSERT_EQ(std::vector<std::chrono::milliseconds>({}), Timestamps(result));
 }
 
-TEST_F(FilteredStreamTest, EmptyRegexFilter) {
+TEST_F(PersistentColumnFamilyStreamTest, RowRegexNoMatch) {
   auto pattern = std::make_shared<re2::RE2>("this_will_not_be_matched");
   ASSERT_TRUE(pattern->ok());
-  std::vector<std::shared_ptr<re2::RE2>> patterns({std::move(pattern)});
 
-  std::map<std::string, std::string> unfiltered{
-      {"zero", "0"}, {"one", "1"}, {"two", "2"}};
-  Populate(unfiltered);
+  std::vector<StreamedCell> data{
+      {"one", column_, 0_ms, "1"},
+      {"two", column_, 0_ms, "2"},
+      {"zero", column_, 0_ms, "0"},
+  };
+  Populate(data);
 
-  auto result = RunStream(patterns);
-  ASSERT_EQ(std::vector<std::string>(), keys(result));
+  auto result = RunStream({RowKeyRegex{std::move(pattern)}});
+  ASSERT_EQ(std::vector<std::string>(), Rows(result));
 }
 
-TEST_F(FilteredStreamTest, OneRegexFilter) {
+TEST_F(PersistentColumnFamilyStreamTest, RowRegexSingle) {
   auto pattern = std::make_shared<re2::RE2>("^[a-z_]*$");
   ASSERT_TRUE(pattern->ok());
-  std::vector<std::shared_ptr<re2::RE2>> patterns({std::move(pattern)});
 
-  std::map<std::string, std::string> unfiltered{
-      {"NO_MATCH", "0"}, {"match", "1"}, {"another_match", "2"}};
-  Populate(unfiltered);
+  std::vector<StreamedCell> data{
+      {"NO_MATCH", column_, 0_ms, "0"},
+      {"another_match", column_, 0_ms, "2"},
+      {"match", column_, 0_ms, "1"},
+  };
+  Populate(data);
 
-  auto result = RunStream(patterns);
-  ASSERT_EQ(std::vector<std::string>({"another_match", "match"}), keys(result));
+  auto result = RunStream({RowKeyRegex{std::move(pattern)}});
+  ASSERT_EQ(std::vector<std::string>({"another_match", "match"}), Rows(result));
 }
 
-TEST_F(FilteredStreamTest, MultipleFilters) {
+TEST_F(PersistentColumnFamilyStreamTest, RowRegexesAllMustMatch) {
   auto has_a = std::make_shared<re2::RE2>("a");
   ASSERT_TRUE(has_a->ok());
   auto has_b = std::make_shared<re2::RE2>("b");
   ASSERT_TRUE(has_b->ok());
   auto has_c = std::make_shared<re2::RE2>("c");
   ASSERT_TRUE(has_c->ok());
-  std::vector<std::shared_ptr<re2::RE2>> patterns(
-      {std::move(has_a), std::move(has_b), std::move(has_c)});
 
-  std::map<std::string, std::string> unfiltered{{"abc", "0"},
-                                                {"ab", "1"},
-                                                {"a", "2"},
-                                                {"QQ b QQ c QQ a QQ", "4"},
-                                                {"ac", "5"}};
-  Populate(unfiltered);
+  std::vector<StreamedCell> data{
+      {"QQ b QQ c QQ a QQ", column_, 0_ms, "4"},
+      {"a", column_, 0_ms, "2"},
+      {"ab", column_, 0_ms, "1"},
+      {"abc", column_, 0_ms, "0"},
+      {"ac", column_, 0_ms, "5"},
+  };
+  Populate(data);
 
-  auto result = RunStream(patterns);
+  auto result = RunStream({
+      RowKeyRegex{std::move(has_a)},
+      RowKeyRegex{std::move(has_b)},
+      RowKeyRegex{std::move(has_c)},
+  });
   ASSERT_EQ(std::vector<std::string>({"QQ b QQ c QQ a QQ", "abc"}),
-            keys(result));
+            Rows(result));
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, ColumnRegexNoMatch) {
+  auto pattern = std::make_shared<re2::RE2>("this_will_not_be_matched");
+  ASSERT_TRUE(pattern->ok());
+
+  std::vector<StreamedCell> data{
+      {row_, "one", 0_ms, "1"},
+      {row_, "two", 0_ms, "2"},
+      {row_, "zero", 0_ms, "0"},
+  };
+  Populate(data);
+
+  auto result = RunStream({ColumnRegex{std::move(pattern)}});
+  ASSERT_EQ(std::vector<std::string>(), Columns(result));
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, ColumnRegexSingle) {
+  auto pattern = std::make_shared<re2::RE2>("^[a-z_]*$");
+  ASSERT_TRUE(pattern->ok());
+
+  std::vector<StreamedCell> data{
+      {row_, "NO_MATCH", 0_ms, "0"},
+      {row_, "another_match", 0_ms, "2"},
+      {row_, "match", 0_ms, "1"},
+  };
+  Populate(data);
+
+  auto result = RunStream({ColumnRegex{std::move(pattern)}});
+  ASSERT_EQ(std::vector<std::string>({"another_match", "match"}),
+            Columns(result));
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, ColumnRegexesAllMustMatch) {
+  auto has_a = std::make_shared<re2::RE2>("a");
+  ASSERT_TRUE(has_a->ok());
+  auto has_b = std::make_shared<re2::RE2>("b");
+  ASSERT_TRUE(has_b->ok());
+  auto has_c = std::make_shared<re2::RE2>("c");
+  ASSERT_TRUE(has_c->ok());
+
+  std::vector<StreamedCell> data{
+      {row_, "QQ b QQ c QQ a QQ", 0_ms, "4"},
+      {row_, "a", 0_ms, "2"},
+      {row_, "ab", 0_ms, "1"},
+      {row_, "abc", 0_ms, "0"},
+      {row_, "ac", 0_ms, "5"},
+  };
+  Populate(data);
+
+  auto result = RunStream({
+      ColumnRegex{std::move(has_a)},
+      ColumnRegex{std::move(has_b)},
+      ColumnRegex{std::move(has_c)},
+  });
+  ASSERT_EQ(std::vector<std::string>({"QQ b QQ c QQ a QQ", "abc"}),
+            Columns(result));
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, ColumnRegexAppliesToEmptyQualifier) {
+  auto non_empty = std::make_shared<re2::RE2>(".+");
+  ASSERT_TRUE(non_empty->ok());
+
+  std::vector<StreamedCell> data{
+      {row_, "", 0_ms, "0"},
+      {row_, "a", 0_ms, "1"},
+      {row_, "b", 0_ms, "2"},
+  };
+  Populate(data);
+
+  auto result = RunStream({ColumnRegex{std::move(non_empty)}});
+  ASSERT_EQ(std::vector<std::string>({"a", "b"}), Columns(result));
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, ColumnRangeResetsEveryRow) {
+  std::vector<StreamedCell> data;
+  for (auto const* row : {"r1", "r2"}) {
+    for (auto const* column : {"a", "b", "c"}) {
+      data.push_back({row, column, 0_ms, "v"});
+    }
+  }
+  Populate(data);
+
+  auto result = RunStream(
+      {ColumnRangeFilter(StringRangeSet::Range("b", kClosed, "b", kClosed))});
+  std::vector<StreamedCell> expected{
+      {"r1", "b", 0_ms, "v"},
+      {"r2", "b", 0_ms, "v"},
+  };
+  ASSERT_EQ(expected, result);
+}
+
+TEST_F(PersistentColumnFamilyStreamTest,
+       TimestampRangeResetsEveryColumnAndRow) {
+  std::vector<StreamedCell> data;
+  for (auto const* row : {"r1", "r2"}) {
+    for (auto const* column : {"a", "b"}) {
+      for (auto ts : {1_ms, 2_ms, 3_ms}) {
+        data.push_back({row, column, ts, "v"});
+      }
+    }
+  }
+  Populate(data);
+
+  auto result =
+      RunStream({TimestampRange{TimestampRangeSet::Range(2_ms, 3_ms)}});
+  std::vector<StreamedCell> expected{
+      {"r1", "a", 2_ms, "v"},
+      {"r1", "b", 2_ms, "v"},
+      {"r2", "a", 2_ms, "v"},
+      {"r2", "b", 2_ms, "v"},
+  };
+  ASSERT_EQ(expected, result);
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, ColumnRangeSeekStopsAtRowRangeEnd) {
+  std::vector<StreamedCell> data;
+  for (auto const* row : {"a", "b", "c"}) {
+    for (auto const* column : {"x", "y"}) {
+      data.push_back({row, column, 0_ms, "v"});
+    }
+  }
+  Populate(data);
+
+  auto rows = StringRangeSet::Empty();
+  rows.Sum(StringRangeSet::Range("a", kClosed, "b", kClosed));
+  auto result = RunStream(
+      {ColumnRangeFilter(StringRangeSet::Range("x", kClosed, "x", kClosed))},
+      std::make_shared<StringRangeSet>(rows));
+  std::vector<StreamedCell> expected{
+      {"a", "x", 0_ms, "v"},
+      {"b", "x", 0_ms, "v"},
+  };
+  ASSERT_EQ(expected, result);
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, NextColumnSkipsRemainingTimestamps) {
+  std::vector<StreamedCell> data;
+  for (auto const* column : {"a", "b"}) {
+    for (auto ts : {1_ms, 2_ms, 3_ms}) {
+      data.push_back({row_, column, ts, "v"});
+    }
+  }
+  Populate(data);
+
+  auto result =
+      RunStream({TimestampRange{TimestampRangeSet::Range(1_ms, 3_ms)}},
+                std::make_shared<StringRangeSet>(StringRangeSet::All()),
+                NextMode::kColumn);
+  std::vector<StreamedCell> expected{
+      {row_, "a", 2_ms, "v"},
+      {row_, "b", 2_ms, "v"},
+  };
+  ASSERT_EQ(expected, result);
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, NextRowSkipsRemainingColumns) {
+  std::vector<StreamedCell> data;
+  for (auto const* row : {"r1", "r2"}) {
+    for (auto const* column : {"a", "b", "c"}) {
+      data.push_back({row, column, 0_ms, "v"});
+    }
+  }
+  Populate(data);
+
+  auto result = RunStream(
+      {ColumnRangeFilter(StringRangeSet::Range("b", kClosed, "c", kClosed))},
+      std::make_shared<StringRangeSet>(StringRangeSet::All()), NextMode::kRow);
+  std::vector<StreamedCell> expected{
+      {"r1", "b", 0_ms, "v"},
+      {"r2", "b", 0_ms, "v"},
+  };
+  ASSERT_EQ(expected, result);
+}
+
+TEST_F(PersistentColumnFamilyStreamTest, SeeksRespectEscapedKeys) {
+  std::string const a0("a\0", 2);
+  std::string const c0("c\0", 2);
+  std::vector<StreamedCell> data;
+  for (auto const& row : {std::string("a"), a0, std::string("ab")}) {
+    for (auto const& column : {std::string("c"), c0, std::string("cd")}) {
+      for (auto ts : {1_ms, 2_ms}) {
+        data.push_back({row, column, ts, "v"});
+      }
+    }
+  }
+  Populate(data);
+
+  auto all_rows = std::make_shared<StringRangeSet>(StringRangeSet::All());
+
+  std::vector<StreamedCell> expected_columns;
+  for (auto const& row : {std::string("a"), a0, std::string("ab")}) {
+    for (auto const& column : {std::string("c"), c0, std::string("cd")}) {
+      expected_columns.push_back({row, column, 2_ms, "v"});
+    }
+  }
+  ASSERT_EQ(expected_columns, RunStream({}, all_rows, NextMode::kColumn));
+
+  std::vector<StreamedCell> expected_rows{
+      {"a", "c", 2_ms, "v"},
+      {a0, "c", 2_ms, "v"},
+      {"ab", "c", 2_ms, "v"},
+  };
+  ASSERT_EQ(expected_rows, RunStream({}, all_rows, NextMode::kRow));
 }
 
 }  // namespace emulator
