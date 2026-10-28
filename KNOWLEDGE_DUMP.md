@@ -6,12 +6,14 @@ fail to compile. Just linking in libstdc++.so won't work as the issue is not a m
 So we need to somehow include the header/typedef in rocksdb.
 
 Broken headers in RocksDB 9.11.2:
+
 - `db/blob/blob_file_meta.h`
 - `include/rocksdb/trace_record.h`
 - `include/rocksdb/trace_record_result.h`
 - `include/rocksdb/write_batch_base.h`
 
 Source files that fail to compile because of them:
+
 - `db/blob/blob_file_meta.cc`
 - `db/write_batch_base.cc`
 - `trace_replay/trace_record.cc`
@@ -27,5 +29,5 @@ Chosen option: 1, with the four failing `.cc` files hardcoded in `.bazelrc`.
 The paths contain the repo directory name `rocksdb~`, which Bazel 8 renames to `rocksdb+`. When migrating to Bazel 8,
 update the paths, otherwise the flag silently matches nothing and the build breaks again.
 
-The public headers `rocksdb/trace_record.h`, `rocksdb/trace_record_result.h` and `rocksdb/write_batch_base.h` do not compile on their own with GCC 15.
+The public headers `rocksdb/trace_record.h`, `rocksdb/trace_record.h` and `rocksdb/write_batch_base.h` do not compile on their own with GCC 15.
 The flag only covers the four RocksDB `.cc` files, so including one of these headers directly in emulator code will fail unless `<cstdint>` is included before it.
