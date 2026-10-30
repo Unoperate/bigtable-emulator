@@ -709,9 +709,10 @@ std::unique_ptr<RowTransaction> PersistentTableOperations::NewRowTransaction(
 StatusOr<CellStream> PersistentTableOperations::CreateCellStream(
     std::shared_ptr<StringRangeSet> range_set,
     absl::optional<google::bigtable::v2::RowFilter> maybe_row_filter) const {
-  auto table_stream_ctor = [range_set = std::move(range_set), this] {
+  auto snapshot = std::make_shared<rocksdb::ManagedSnapshot>(db_.get());
+  auto table_stream_ctor = [range_set = std::move(range_set),
+                            snapshot = std::move(snapshot), this] {
     std::vector<std::unique_ptr<FilteredColumnFamilyStream>> per_cf_streams;
-    auto snapshot = std::make_shared<rocksdb::ManagedSnapshot>(db_.get());
     per_cf_streams.reserve(column_families_.size());
     for (auto const& handle : column_families_) {
       auto stream = handle.second->GetFilteredColumnFamilyStream(
