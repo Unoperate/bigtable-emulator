@@ -43,7 +43,7 @@ namespace bigtable {
 namespace emulator {
 namespace {
 
-bool MatchesAll(absl::string_view value,
+bool MatchesAll(std::string_view value,
                 std::vector<std::shared_ptr<re2::RE2 const>> const& regexes) {
   return std::all_of(regexes.begin(), regexes.end(),
                      [value](std::shared_ptr<re2::RE2 const> const& re) {
