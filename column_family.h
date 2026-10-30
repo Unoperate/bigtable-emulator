@@ -570,7 +570,9 @@ class FilteredColumnFamilyStream : public AbstractCellStreamImpl {
       : column_family_name_(std::move(column_family_name)),
         row_ranges_(std::move(row_set)),
         column_ranges_(StringRangeSet::All()),
-        timestamp_ranges_(TimestampRangeSet::All()) {}
+        timestamp_ranges_(TimestampRangeSet::All()) {
+    assert(row_ranges_ != nullptr);
+  }
 
   class FilterApply {
    public:
