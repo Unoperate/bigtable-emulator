@@ -1919,6 +1919,10 @@ Status PersistentRowTransaction::AddToCell(
         GCP_ERROR_INFO().WithMetadata("mutation", add_to_cell.DebugString()));
   }
 
+  // TODO(gustaw): this merges into the newest cell of the column regardless of
+  // its timestamp and deletes it. It should merge only into the cell with the
+  // same timestamp (like the in-memory implementation), and create a new cell
+  // otherwise.
   std::unique_ptr<rocksdb::Iterator> it(
       txn_->GetIterator(rocksdb::ReadOptions(), raw_cf));
   it->Seek(column_prefix);
@@ -1967,8 +1971,8 @@ Status PersistentRowTransaction::DeleteFromColumn(
   // We need to check if the given timerange is empty or reversed, but
   // only up to the server's time accuracy (in our case, milliseconds)
   // - For example a time range of [1000, 1200] would be empty.
-  uint64_t start_count = std::numeric_limits<uint64_t>::min();
-  uint64_t end_count = std::numeric_limits<uint64_t>::max();
+  uint64_t start_count = 0;
+  absl::optional<uint64_t> end_count;
   if (delete_from_column.has_time_range()) {
     auto start = std::chrono::microseconds(
         delete_from_column.time_range().start_timestamp_micros());
@@ -1988,9 +1992,7 @@ Status PersistentRowTransaction::DeleteFromColumn(
     }
 
     start_count = start.count();
-    if (delete_from_column.time_range().end_timestamp_micros() == 0) {
-      end_count = std::numeric_limits<uint64_t>::max();
-    } else {
+    if (delete_from_column.time_range().end_timestamp_micros() != 0) {
       end_count = end.count();
     }
   }
@@ -2022,14 +2024,8 @@ Status PersistentRowTransaction::DeleteFromColumn(
           GCP_ERROR_INFO());
     }
     // Keys are sorted newest first.
-    if (delete_from_column.has_time_range()) {
-      // If we have the time range, but the end == 0, then it is interpreted
-      // as inf(), so we don't want to skip INT::MAX().
-      if (delete_from_column.time_range().end_timestamp_micros() != 0 &&
-          decoded->timestamp >= end_count)
-        continue;
-      if (decoded->timestamp < start_count) break;
-    }
+    if (end_count && decoded->timestamp >= *end_count) continue;
+    if (decoded->timestamp < start_count) break;
     keys_to_delete.push_back(cf_it->key().ToString());
   }
   for (auto const& key : keys_to_delete) {

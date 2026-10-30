@@ -1,5 +1,6 @@
 #include "key_coder.h"
 #include "google/cloud/internal/big_endian.h"
+#include "absl/strings/escaping.h"
 
 namespace google {
 namespace cloud {
@@ -8,16 +9,8 @@ namespace emulator {
 
 std::string KeyCoder::Encode(std::string_view row, std::string_view col,
                              uint64_t timestamp) {
-  std::string buffer;
-  AppendEscaped(buffer, row);
-  buffer.append({kSeparator, kEndEsc});
-
-  AppendEscaped(buffer, col);
-  buffer.append({kSeparator, kEndEsc});
-
-  buffer.append(google::cloud::internal::EncodeBigEndian(~timestamp));
-
-  return buffer;
+  return ColumnPrefix(row, col) +
+         google::cloud::internal::EncodeBigEndian(~timestamp);
 }
 
 std::string KeyCoder::ColumnPrefix(std::string_view row, std::string_view col) {
@@ -42,7 +35,7 @@ std::string KeyCoder::ClosedRowRangeStart(std::string_view start) {
 }
 
 std::string KeyCoder::ClosedRowRangeEnd(std::string_view end) {
-  return *KeyCoder::PrefixEnd(KeyCoder::RowPrefix(end));
+  return KeyCoder::NextRow(end);
 }
 
 std::string KeyCoder::OpenRowRangeStart(std::string_view start) {
@@ -54,7 +47,8 @@ std::string KeyCoder::OpenRowRangeEnd(std::string_view end) {
 }
 
 std::string KeyCoder::RowPrefix(std::string_view row) {
-  std::string buffer = KeyCoder::ClosedRowRangeStart(row);
+  std::string buffer;
+  AppendEscaped(buffer, row);
   buffer.append({kSeparator, kEndEsc});
   return buffer;
 }
@@ -84,7 +78,7 @@ StatusOr<DecodeResult> KeyCoder::Decode(std::string_view full_key) {
   if (!be_ts) {
     return InternalError(
         "Failed to decode timestamp: " + be_ts.status().message(),
-        GCP_ERROR_INFO());
+        GCP_ERROR_INFO().WithMetadata("key", absl::CHexEscape(full_key)));
   }
   decode_result.timestamp = ~be_ts.value();
 
@@ -113,14 +107,16 @@ StatusOr<std::string> KeyCoder::ConsumeField(std::string_view src,
   while (pos < src.size()) {
     size_t sep_idx = src.find(kSeparator, pos);
     if (sep_idx == std::string::npos) {
-      return InternalError("Failed to decode key",
-                           GCP_ERROR_INFO().WithMetadata("key_left", src));
+      return InternalError(
+          "Failed to decode key: missing field terminator",
+          GCP_ERROR_INFO().WithMetadata("key", absl::CHexEscape(src)));
     }
 
     res.append(src, pos, sep_idx - pos);
     if (sep_idx + 1 >= src.size())
-      return InternalError("Failed to decode key",
-                           GCP_ERROR_INFO().WithMetadata("key_left", src));
+      return InternalError(
+          "Failed to decode key: separator at the end of the key",
+          GCP_ERROR_INFO().WithMetadata("key", absl::CHexEscape(src)));
     char next_byte = src[sep_idx + 1];
     if (next_byte == kExistingEsc) {
       res.push_back(kSeparator);
@@ -129,12 +125,14 @@ StatusOr<std::string> KeyCoder::ConsumeField(std::string_view src,
       pos = sep_idx + 2;
       return res;
     } else {
-      return InternalError("Failed to decode key",
-                           GCP_ERROR_INFO().WithMetadata("key_left", src));
+      return InternalError(
+          "Failed to decode key: invalid byte after separator",
+          GCP_ERROR_INFO().WithMetadata("key", absl::CHexEscape(src)));
     }
   }
-  return InternalError("Broken key: loop fell through",
-                       GCP_ERROR_INFO().WithMetadata("key_left", src));
+  return InternalError(
+      "Failed to decode key: missing field terminator",
+      GCP_ERROR_INFO().WithMetadata("key", absl::CHexEscape(src)));
 }
 
 }  // namespace emulator

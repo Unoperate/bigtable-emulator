@@ -37,11 +37,10 @@ class KeyCoder {
                             uint64_t timestamp);
 
   static std::string RowPrefix(std::string_view row);
-  static std::string ColumnPrefix(std::string_view row,
-                                  std::string_view column);
+  static std::string ColumnPrefix(std::string_view row, std::string_view col);
 
   static std::string NextRow(std::string_view row);
-  static std::string NextColumn(std::string_view row, std::string_view column);
+  static std::string NextColumn(std::string_view row, std::string_view col);
 
   // Exclusive upper bound of all keys starting with `prefix`; std::nullopt if
   // unbounded (empty or all-0xFF `prefix`).

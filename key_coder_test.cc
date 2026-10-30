@@ -21,8 +21,9 @@ using ::google::cloud::testing_util::StatusIs;
 using ::std::string_literals::operator""s;
 
 std::vector<std::string> TrickyStrings() {
-  return {""s,      "\0"s,     "\0\0"s, "\x01"s, "\xFF"s,  "a"s,     "a\0"s,
-          "a\x01"s, "a\xFF"s,  "a!"s,   "ab"s,   "row1"s, "row10"s, "row2"s};
+  return {""s,      "\0"s,    "\0\0"s, "\0\x01"s, "\0\xFF"s, "\x01"s,
+          "\xFF"s,  "a"s,     "a\0"s,  "a\x01"s,  "a\xFF"s,  "a!"s,
+          "ab"s,    "row1"s,  "row10"s, "row2"s};
 }
 
 std::vector<uint64_t> TrickyTimestamps() {
