@@ -751,7 +751,7 @@ Status PersistentTableOperations::RemoveAllDataFromColumnFamilies() {
 
 Status PersistentTableOperations::DropRowRange(
     std::string const& row_key_prefix) {
-  auto const prefix = KeyCoder::ClosedRowRangeStart(row_key_prefix);
+  auto const prefix = KeyCoder::RowKeyPrefix(row_key_prefix);
   auto txn = std::unique_ptr<rocksdb::Transaction>(
       db_->BeginTransaction(rocksdb::WriteOptions()));
   rocksdb::Endpoint start(prefix, false);

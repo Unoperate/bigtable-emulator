@@ -53,6 +53,12 @@ std::string KeyCoder::RowPrefix(std::string_view row) {
   return buffer;
 }
 
+std::string KeyCoder::RowKeyPrefix(std::string_view prefix) {
+  std::string buffer;
+  AppendEscaped(buffer, prefix);
+  return buffer;
+}
+
 std::optional<std::string> KeyCoder::PrefixEnd(std::string_view prefix) {
   std::string buffer(prefix);
   while (!buffer.empty() && buffer.back() == kExistingEsc) buffer.pop_back();

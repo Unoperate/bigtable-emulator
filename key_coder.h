@@ -37,6 +37,7 @@ class KeyCoder {
                             uint64_t timestamp);
 
   static std::string RowPrefix(std::string_view row);
+  static std::string RowKeyPrefix(std::string_view prefix);
   static std::string ColumnPrefix(std::string_view row, std::string_view col);
 
   static std::string NextRow(std::string_view row);

@@ -134,6 +134,18 @@ TEST(KeyCoderTest, RowPrefixMatchesOnlyItsRow) {
   }
 }
 
+TEST(KeyCoderTest, RowKeyPrefixMatchesRowsWithPrefix) {
+  auto const cells = AllCells();
+  for (auto const& row_prefix : TrickyStrings()) {
+    auto const prefix = KeyCoder::RowKeyPrefix(row_prefix);
+    for (auto const& cell : cells) {
+      EXPECT_EQ(absl::StartsWith(cell.key, prefix),
+                absl::StartsWith(cell.row, row_prefix))
+          << absl::CHexEscape(prefix) << " vs " << absl::CHexEscape(cell.key);
+    }
+  }
+}
+
 TEST(KeyCoderTest, ColumnPrefixMatchesOnlyItsColumn) {
   auto const cells = AllCells();
   for (auto const& row : TrickyStrings()) {
