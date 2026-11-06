@@ -82,3 +82,8 @@ git_repository(
 )
 
 bazel_dep(name = "rocksdb", version = "9.11.2")
+single_version_override(
+    module_name = "rocksdb",
+    patch_strip = 1,
+    patches = ["//bazel:rocksdb.patch"],
+)
