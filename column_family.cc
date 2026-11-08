@@ -591,24 +591,9 @@ void FilteredPersistentColumnFamilyStream::JumpToNextValid() const {
     using TimestampValue = TimestampRangeSet::Range::Value;
 
     if (ts_filter_pos_->IsAboveEnd(TimestampValue(decoded.timestamp))) {
-      it_->Seek(KeyCoder::Encode(decoded.row, decoded.col,
-                                 ts_filter_pos_->end().count()));
-
-      if (it_->Valid()) {
-        auto maybe_new_decoded = KeyCoder::Decode(it_->key().ToStringView());
-        if (!maybe_new_decoded) {
-          status_ = maybe_new_decoded.status();
-          break;
-        }
-        auto const& new_decoded = *maybe_new_decoded;
-
-        if (new_decoded.row == decoded.row && new_decoded.col == decoded.col) {
-          if (ts_filter_pos_->IsAboveEnd(
-                  TimestampValue(new_decoded.timestamp))) {
-            it_->Next();
-          }
-        }
-      }
+      it_->Seek(KeyCoder::Encode(
+          decoded.row, decoded.col,
+          static_cast<std::uint64_t>(ts_filter_pos_->end().count() - 1)));
       continue;
     }
 
@@ -616,8 +601,9 @@ void FilteredPersistentColumnFamilyStream::JumpToNextValid() const {
       ++ts_filter_pos_;
 
       if (ts_filter_pos_ != t_ranges.rend()) {
-        it_->Seek(KeyCoder::Encode(decoded.row, decoded.col,
-                                   ts_filter_pos_->end().count()));
+        it_->Seek(KeyCoder::Encode(
+            decoded.row, decoded.col,
+            static_cast<std::uint64_t>(ts_filter_pos_->end().count() - 1)));
       } else {
         it_->Seek(KeyCoder::NextColumn(decoded.row, decoded.col));
       }
