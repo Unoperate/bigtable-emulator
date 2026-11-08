@@ -772,20 +772,16 @@ Status PersistentTableOperations::DropRowRange(
   for (auto& cf : column_families_) {
     auto cf_it = std::unique_ptr<rocksdb::Iterator>(
         txn->GetIterator(rocksdb::ReadOptions(), cf.second->GetRaw()));
-    std::vector<std::string> keys_to_delete;
-    for (cf_it->Seek(prefix);
-         cf_it->Valid() && cf_it->key().starts_with(prefix); cf_it->Next()) {
-      keys_to_delete.push_back(cf_it->key().ToString());
-    }
-
-    for (auto const& key : keys_to_delete) {
-      status = txn->Delete(cf.second->GetRaw(), key);
+    cf_it->Seek(prefix);
+    while (cf_it->Valid() && cf_it->key().starts_with(prefix)) {
+      status = txn->Delete(cf.second->GetRaw(), cf_it->key());
       if (!status.ok()) {
         txn->Rollback();
         return InternalError(
             "Failed to drop row range: " + status.ToString(),
             GCP_ERROR_INFO().WithMetadata("row key prefix", row_key_prefix));
       }
+      cf_it->Next();
     }
   }
 
@@ -1927,9 +1923,7 @@ Status PersistentRowTransaction::AddToCell(
       txn_->GetIterator(rocksdb::ReadOptions(), raw_cf));
   it->Seek(column_prefix);
   std::string new_value = value;
-  absl::optional<std::string> old_key;
   if (it->Valid() && it->key().starts_with(column_prefix)) {
-    old_key = it->key().ToString();
     auto maybe_result =
         cf->update_cell_(it->value().ToString(), std::move(value));
     if (!maybe_result) {
@@ -1948,8 +1942,9 @@ Status PersistentRowTransaction::AddToCell(
         "Failed to add to cell: " + status.ToString(),
         GCP_ERROR_INFO().WithMetadata("mutation", add_to_cell.DebugString()));
   }
-  if (old_key && *old_key != new_key) {
-    status = txn_->Delete(raw_cf, *old_key);
+  if (it->Valid() && it->key().starts_with(column_prefix) &&
+      it->key() != new_key) {
+    status = txn_->Delete(raw_cf, it->key());
     if (!status.ok()) {
       return InternalError(
           "Failed to add to cell: " + status.ToString(),
@@ -1971,8 +1966,8 @@ Status PersistentRowTransaction::DeleteFromColumn(
   // We need to check if the given timerange is empty or reversed, but
   // only up to the server's time accuracy (in our case, milliseconds)
   // - For example a time range of [1000, 1200] would be empty.
-  uint64_t start_count = 0;
-  absl::optional<uint64_t> end_count;
+  uint64_t start_count = std::numeric_limits<uint64_t>::max();
+  uint64_t end_count = std::numeric_limits<uint64_t>::min();
   if (delete_from_column.has_time_range()) {
     auto start = std::chrono::microseconds(
         delete_from_column.time_range().start_timestamp_micros());
@@ -1992,50 +1987,76 @@ Status PersistentRowTransaction::DeleteFromColumn(
     }
 
     start_count = start.count();
-    if (delete_from_column.time_range().end_timestamp_micros() != 0) {
+    if (delete_from_column.time_range().end_timestamp_micros() == 0) {
+      end_count = std::numeric_limits<uint64_t>::max();
+    } else {
       end_count = end.count();
     }
   }
 
-  // TODO(gustaw): Move locking out of the mutations.
-  auto const& column_family = maybe_column_family.value();
-  std::string const column_prefix =
-      KeyCoder::ColumnPrefix(row_key_, delete_from_column.column_qualifier());
-  rocksdb::Endpoint start(column_prefix, false);
-  rocksdb::Endpoint end(column_prefix, true);
-  rocksdb::Status status =
-      txn_->GetRangeLock(column_family->GetRaw(), start, end);
-  if (!status.ok()) {
-    return InternalError("Failed to delete from column: " + status.ToString(),
-                         GCP_ERROR_INFO());
-  }
+  // The idea here is to iterate over each row, and for each row
+  // lock the specified col+timestamp range
 
+  std::vector<std::string> starts;
+  std::vector<std::string> ends;
+
+  // TODO(gustaw): this walks every row of the column family and deletes the
+  // column in all of them, not only in row_key_.
+  // 1. Acquire locks
+  auto const& column_family = maybe_column_family.value();
   auto cf_it = std::unique_ptr<rocksdb::Iterator>(
       txn_->GetIterator(rocksdb::ReadOptions(), column_family->GetRaw()));
-
-  std::vector<std::string> keys_to_delete;
-  for (cf_it->Seek(column_prefix);
-       cf_it->Valid() && cf_it->key().starts_with(column_prefix);
-       cf_it->Next()) {
-    auto decoded = KeyCoder::Decode(cf_it->key().ToStringView());
-    if (!decoded) {
+  cf_it->SeekToFirst();
+  while (cf_it->Valid()) {
+    auto maybe_decoded = KeyCoder::Decode(
+        std::string_view(cf_it->key().data(), cf_it->key().size()));
+    if (!maybe_decoded) {
       return InternalError(
-          "Failed to delete from column: " + decoded.status().message(),
+          "Failed to delete from column: " + maybe_decoded.status().message(),
           GCP_ERROR_INFO());
     }
-    // Keys are sorted newest first.
-    if (end_count && decoded->timestamp >= *end_count) continue;
-    if (decoded->timestamp < start_count) break;
-    keys_to_delete.push_back(cf_it->key().ToString());
-  }
-  for (auto const& key : keys_to_delete) {
-    status = txn_->Delete(column_family->GetRaw(), key);
+    auto const& decoded = maybe_decoded.value();
+
+    // Remember that we keep timestamps reversed; that's why start_key
+    // contains the end_count.
+    auto start_key = KeyCoder::Encode(
+        decoded.row, delete_from_column.column_qualifier(), end_count);
+    auto end_key = KeyCoder::Encode(
+        decoded.row, delete_from_column.column_qualifier(), start_count);
+    rocksdb::Endpoint start(start_key, false);
+    rocksdb::Endpoint end(end_key, false);
+    rocksdb::Status status =
+        txn_->GetRangeLock(column_family->GetRaw(), start, end);
     if (!status.ok()) {
       return InternalError("Failed to delete from column: " + status.ToString(),
                            GCP_ERROR_INFO());
     }
+
+    starts.push_back(start_key);
+    ends.push_back(end_key);
+
+    cf_it->Seek(KeyCoder::NextRow(decoded.row));
   }
 
+  // 2. Now that things to delete are locked, we can delete them
+  for (size_t i = 0; i < starts.size(); ++i) {
+    cf_it->Seek(starts[i]);
+    while (cf_it->Valid()) {
+      std::cout << "Deleting from column; Key: " << cf_it->key().ToString()
+                << '\n';
+      if (cf_it->key().ToString() > ends[i]) {
+        break;
+      }
+      auto status = txn_->Delete(column_family->GetRaw(), cf_it->key());
+      if (!status.ok()) {
+        return InternalError(
+            "Failed to delete from column: " + status.ToString(),
+            GCP_ERROR_INFO());
+      }
+      cf_it->Next();
+    }
+    cf_it->Refresh();
+  }
   return Status();
 }
 
@@ -2056,12 +2077,16 @@ Status PersistentRowTransaction::DeleteFromRow() {
 
     auto cf_it = std::unique_ptr<rocksdb::Iterator>(txn_->GetIterator(
         rocksdb::ReadOptions(), column_family.second->GetRaw()));
+    cf_it->Seek(row_prefix);
+    if (!cf_it->Valid() || !cf_it->key().starts_with(row_prefix)) {
+      continue;
+    }
+    row_existed = true;
+
     std::vector<std::string> keys_to_delete;
-    for (cf_it->Seek(row_prefix);
-         cf_it->Valid() && cf_it->key().starts_with(row_prefix);
-         cf_it->Next()) {
-      row_existed = true;
+    while (cf_it->Valid() && cf_it->key().starts_with(row_prefix)) {
       keys_to_delete.push_back(cf_it->key().ToString());
+      cf_it->Next();
     }
     for (auto const& key : keys_to_delete) {
       status = txn_->Delete(column_family.second->GetRaw(), key);
@@ -2113,14 +2138,21 @@ Status PersistentRowTransaction::DeleteFromFamily(
             .WithMetadata("column family", delete_from_family.family_name()));
   }
 
-  bool row_key_found = false;
   auto cf_it = std::unique_ptr<rocksdb::Iterator>(
       txn_->GetIterator(rocksdb::ReadOptions(), column_family->GetRaw()));
+  cf_it->Seek(row_prefix);
+  if (!cf_it->Valid() || !cf_it->key().starts_with(row_prefix)) {
+    return NotFoundError(
+        "row key is not found in column family",
+        GCP_ERROR_INFO()
+            .WithMetadata("row key", row_key_)
+            .WithMetadata("column family", column_family_it->first));
+  }
+
   std::vector<std::string> keys_to_delete;
-  for (cf_it->Seek(row_prefix);
-       cf_it->Valid() && cf_it->key().starts_with(row_prefix); cf_it->Next()) {
-    row_key_found = true;
+  while (cf_it->Valid() && cf_it->key().starts_with(row_prefix)) {
     keys_to_delete.push_back(cf_it->key().ToString());
+    cf_it->Next();
   }
   for (auto const& key : keys_to_delete) {
     status = txn_->Delete(column_family->GetRaw(), key);
@@ -2131,14 +2163,6 @@ Status PersistentRowTransaction::DeleteFromFamily(
               .WithMetadata("row key", row_key_)
               .WithMetadata("column family", delete_from_family.family_name()));
     }
-  }
-
-  if (!row_key_found) {
-    return NotFoundError(
-        "row key is not found in column family",
-        GCP_ERROR_INFO()
-            .WithMetadata("row key", row_key_)
-            .WithMetadata("column family", column_family_it->first));
   }
 
   return Status();
@@ -2152,6 +2176,7 @@ PersistentRowTransaction::ReadModifyWriteRow(
         "row key not set",
         GCP_ERROR_INFO().WithMetadata("request", request.DebugString()));
   }
+  std::cout << "Processing ReadModifyWriteRow request\n";
 
   // Copying behaviour from the InMemoryRowTransaction.
   // In this case, InMemoryColumnFamily is a perfect storage
@@ -2160,15 +2185,6 @@ PersistentRowTransaction::ReadModifyWriteRow(
   std::map<std::string, InMemoryColumnFamily> tmp_families;
 
   for (auto const& rule : request.rules()) {
-    rocksdb::Status status;
-    auto get_error_status = [&]() {
-      return InternalError(
-          "Failed to read modify row: " + status.ToString(),
-          GCP_ERROR_INFO()
-              .WithMetadata("row key", request.row_key())
-              .WithMetadata("column qualifier", rule.column_qualifier()));
-    };
-
     auto maybe_column_family = utilities_->FindColumnFamily(rule);
     if (!maybe_column_family) {
       return maybe_column_family.status();
@@ -2188,9 +2204,12 @@ PersistentRowTransaction::ReadModifyWriteRow(
     // TODO(gustaw): Move locking out of mutations.
     rocksdb::Endpoint start(column_prefix, false);
     rocksdb::Endpoint end(column_prefix, true);
-    status = txn_->GetRangeLock(column_family->GetRaw(), start, end);
+    rocksdb::Status status =
+        txn_->GetRangeLock(column_family->GetRaw(), start, end);
     if (!status.ok()) {
-      return get_error_status();
+      return InternalError(
+          "Failed to read modify row: " + status.ToString(),
+          GCP_ERROR_INFO().WithMetadata("row key prefix", column_prefix));
     }
 
     // 2. Acquire iterator to the first value in range (if exists)
@@ -2199,12 +2218,12 @@ PersistentRowTransaction::ReadModifyWriteRow(
     cf_it->Seek(column_prefix);
 
     // 3. Main logic
-    uint64_t system_micros =
+    uint64_t system_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch())
             .count() *
         1000;
-    if (!cf_it->Valid() || !cf_it->key().starts_with(column_prefix)) {
+    if (!cf_it->Valid()) {
       std::string value;
       if (rule.has_append_value()) {
         value = rule.append_value();
@@ -2212,68 +2231,99 @@ PersistentRowTransaction::ReadModifyWriteRow(
         value =
             google::cloud::internal::EncodeBigEndian(rule.increment_amount());
       }
-      status =
-          txn_->Put(column_family->GetRaw(),
-                    KeyCoder::Encode(request.row_key(), rule.column_qualifier(),
-                                     system_micros),
-                    value);
-      if (!status.ok()) {
-        return get_error_status();
-      }
+      txn_->Put(column_family->GetRaw(),
+                KeyCoder::Encode(request.row_key(), rule.column_qualifier(),
+                                 system_ms),
+                value);
 
       auto result_timestamp =
           std::chrono::duration_cast<std::chrono::milliseconds>(
-              std::chrono::microseconds(system_micros));
+              std::chrono::microseconds(system_ms));
       tmp_families[rule.family_name()].SetCell(
           request.row_key(), rule.column_qualifier(), result_timestamp,
           std::move(value));
       continue;
     }
 
-    auto maybe_decoded = KeyCoder::Decode(cf_it->key().ToStringView());
+    auto maybe_decoded = KeyCoder::Decode(
+        std::string_view(cf_it->key().data(), cf_it->key().size()));
     if (!maybe_decoded) {
-      return InternalError(
-          "Failed to read modify row: " + maybe_decoded.status().message(),
-          GCP_ERROR_INFO().WithMetadata("row key", request.row_key()));
+      return InvalidArgumentError(
+          "either append value or increment amount must be set",
+          GCP_ERROR_INFO().WithMetadata("rule", rule.DebugString()));
+    }
+    auto const& decoded_key = maybe_decoded.value();
+    // TODO(gustaw): for an increment rule, this writes append_value instead of
+    // the increment amount.
+    if (decoded_key.row != request.row_key() ||
+        decoded_key.col != rule.column_qualifier()) {
+      auto result_timestamp =
+          std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::microseconds(system_ms));
+      tmp_families[rule.family_name()].SetCell(
+          request.row_key(), rule.column_qualifier(), result_timestamp,
+          rule.append_value());
+      txn_->Put(column_family->GetRaw(),
+                KeyCoder::Encode(request.row_key(), rule.column_qualifier(),
+                                 system_ms),
+                rule.append_value());
+      continue;
     }
 
-    std::string const prev_value = cf_it->value().ToString();
+    std::string prev_value;
+    status = txn_->Get(rocksdb::ReadOptions(), column_family->GetRaw(),
+                       cf_it->key(), &prev_value);
+    if (!status.ok()) {
+      return InternalError(
+          "Failed to read modify row: " + status.ToString(),
+          GCP_ERROR_INFO().WithMetadata("row key prefix", column_prefix));
+    }
 
     std::string value;
     if (rule.has_append_value()) {
+      std::cout << "Procesing append rule with append value: "
+                << rule.append_value() << '\n';
       value = prev_value + rule.append_value();
     } else {  // has increment value
+      std::cout << "Procesing increment rule with increment amount: "
+                << rule.increment_amount() << '\n';
       auto maybe_prev_value_int =
           google::cloud::internal::DecodeBigEndian<std::int64_t>(prev_value);
+      // TODO(gustaw): this returns OK when the existing value is not a 64-bit
+      // big-endian integer.
       if (!maybe_prev_value_int) {
-        return InvalidArgumentError(
-            "existing value is not a 64-bit big-endian integer",
-            GCP_ERROR_INFO()
-                .WithMetadata("row key", request.row_key())
-                .WithMetadata("column qualifier", rule.column_qualifier()));
+        return maybe_column_family.status();
       }
       value = google::cloud::internal::EncodeBigEndian(
           rule.increment_amount() + maybe_prev_value_int.value());
     }
 
-    auto const& decoded_key = maybe_decoded.value();
     auto result_timestamp =
         std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::microseconds(system_micros));
-    if (decoded_key.timestamp > system_micros) {
+            std::chrono::microseconds(system_ms));
+    if (decoded_key.timestamp > system_ms) {
       result_timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::microseconds(decoded_key.timestamp));
-      status =
-          txn_->Put(column_family->GetRaw(), cf_it->key().ToString(), value);
+      status = txn_->Delete(column_family->GetRaw(), cf_it->key());
       if (!status.ok()) {
-        return get_error_status();
+        return InternalError(
+            "Failed to read modify row: " + status.ToString(),
+            GCP_ERROR_INFO().WithMetadata("row key prefix", column_prefix));
+      }
+      status = txn_->Put(column_family->GetRaw(), cf_it->key(), value);
+      if (!status.ok()) {
+        return InternalError(
+            "Failed to read modify row: " + status.ToString(),
+            GCP_ERROR_INFO().WithMetadata("row key prefix", column_prefix));
       }
     } else {
       std::string new_key = KeyCoder::Encode(
-          request.row_key(), rule.column_qualifier(), system_micros);
+          request.row_key(), rule.column_qualifier(), system_ms);
       status = txn_->Put(column_family->GetRaw(), new_key, value);
       if (!status.ok()) {
-        return get_error_status();
+        return InternalError(
+            "Failed to read modify row: " + status.ToString(),
+            GCP_ERROR_INFO().WithMetadata("row key prefix", column_prefix));
       }
     }
 
