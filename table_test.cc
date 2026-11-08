@@ -14,11 +14,14 @@
 
 #include "table.h"
 #include "google/cloud/testing_util/chrono_literals.h"
+#include "google/cloud/testing_util/status_matchers.h"
 #include "column_family.h"
 #include "filter.h"
 #include "range_set.h"
 #include "re2/re2.h"
+#include "test_util.h"
 #include <gtest/gtest.h>
+#include <filesystem>
 #include <memory>
 #include <ostream>
 #include <sstream>
@@ -144,6 +147,36 @@ TEST(FilteredInMemoryTableStream, OtherFiltersArePropagated) {
       TimestampRange{TimestampRangeSet::Range(0_ms, 300_ms)}));
 
   EXPECT_EQ("row1 fam1:col1 @10ms: foo\n", DumpStream(stream));
+}
+
+TEST(FilteredPersistentTableStream, ColumnFamiliesReadOneSnapshot) {
+  auto const* const table_name =
+      "snapshot_projects/test/instances/test/tables/test";
+  std::filesystem::remove_all("/tmp/snapshot_projects");
+  std::vector<std::string> column_families = {"fam1", "fam2"};
+  auto maybe_table = CreateTable(table_name, column_families, true);
+  ASSERT_STATUS_OK(maybe_table);
+  auto table = maybe_table.value();
+
+  std::vector<SetCellParams> before = {
+      {"fam1", "col", 1000, "old"},
+      {"fam2", "col", 1000, "old"},
+  };
+  ASSERT_STATUS_OK(SetCells(table, table_name, "row", before));
+
+  auto stream = table->GetUtilities()->CreateCellStream(
+      std::make_shared<StringRangeSet>(StringRangeSet::All()), absl::nullopt);
+  ASSERT_STATUS_OK(stream);
+
+  std::vector<SetCellParams> after = {{"fam2", "col", 2000, "new"}};
+  ASSERT_STATUS_OK(SetCells(table, table_name, "row", after));
+
+  std::vector<std::string> values;
+  for (; stream->HasValue(); stream->Next()) {
+    values.push_back(stream->Value().value());
+  }
+  EXPECT_EQ((std::vector<std::string>{"old", "old"}), values);
+  std::filesystem::remove_all("/tmp/snapshot_projects");
 }
 
 }  // anonymous namespace
