@@ -47,12 +47,12 @@ std::string DumpStream(AbstractCellStreamImpl& stream,
   return ss.str();
 }
 
-TEST(FilteredInMemoryTableStream, Empty) {
+TEST(FilteredTableStream, Empty) {
   FilteredTableStream stream({});
   EXPECT_EQ("", DumpStream(stream));
 }
 
-TEST(FilteredInMemoryTableStream, EmptyColumnFamilies) {
+TEST(FilteredTableStream, EmptyColumnFamilies) {
   InMemoryColumnFamily fam1;
   InMemoryColumnFamily fam2;
   auto ffam1 = std::make_unique<FilteredInMemoryColumnFamilyStream>(
@@ -66,7 +66,7 @@ TEST(FilteredInMemoryTableStream, EmptyColumnFamilies) {
   EXPECT_EQ("", DumpStream(stream));
 }
 
-TEST(FilteredInMemoryTableStream, ColumnFamiliesAreFiltered) {
+TEST(FilteredTableStream, ColumnFamiliesAreFiltered) {
   using testing_util::chrono_literals::operator""_ms;
 
   InMemoryColumnFamily fam1;
@@ -87,7 +87,7 @@ TEST(FilteredInMemoryTableStream, ColumnFamiliesAreFiltered) {
   EXPECT_EQ("row0 fam1:col0 @10ms: foo\n", DumpStream(stream));
 }
 
-TEST(FilteredInMemoryTableStream, OnlyRightFamilyColumnsAreFiltered) {
+TEST(FilteredTableStream, OnlyRightFamilyColumnsAreFiltered) {
   using testing_util::chrono_literals::operator""_ms;
 
   InMemoryColumnFamily fam1;
@@ -108,7 +108,7 @@ TEST(FilteredInMemoryTableStream, OnlyRightFamilyColumnsAreFiltered) {
   EXPECT_EQ("row0 fam2:col0 @10ms: foo\n", DumpStream(stream));
 }
 
-TEST(FilteredInMemoryTableStream, OtherFiltersArePropagated) {
+TEST(FilteredTableStream, OtherFiltersArePropagated) {
   using testing_util::chrono_literals::operator""_ms;
 
   InMemoryColumnFamily fam1;
@@ -149,34 +149,46 @@ TEST(FilteredInMemoryTableStream, OtherFiltersArePropagated) {
   EXPECT_EQ("row1 fam1:col1 @10ms: foo\n", DumpStream(stream));
 }
 
-TEST(FilteredPersistentTableStream, ColumnFamiliesReadOneSnapshot) {
-  auto const* const table_name =
+class PersistentCellStream : public ::testing::Test {
+ protected:
+  static constexpr char const* kTableName =
       "snapshot_projects/test/instances/test/tables/test";
-  std::filesystem::remove_all("/tmp/snapshot_projects");
-  std::vector<std::string> column_families = {"fam1", "fam2"};
-  auto maybe_table = CreateTable(table_name, column_families, true);
-  ASSERT_STATUS_OK(maybe_table);
-  auto table = maybe_table.value();
 
-  std::vector<SetCellParams> before = {
-      {"fam1", "col", 1000, "old"},
-      {"fam2", "col", 1000, "old"},
-  };
-  ASSERT_STATUS_OK(SetCells(table, table_name, "row", before));
+  void SetUp() override {
+    std::filesystem::remove_all("/tmp/snapshot_projects");
+    std::vector<std::string> column_families = {"fam1", "fam2"};
+    auto maybe_table = CreateTable(kTableName, column_families, true);
+    ASSERT_STATUS_OK(maybe_table);
+    table_ = maybe_table.value();
 
-  auto stream = table->GetUtilities()->CreateCellStream(
+    std::vector<SetCellParams> before = {
+        {"fam1", "col", 1000, "old"},
+        {"fam2", "col", 1000, "old"},
+    };
+    ASSERT_STATUS_OK(SetCells(table_, kTableName, "row", before));
+  }
+
+  void TearDown() override {
+    table_.reset();
+    std::filesystem::remove_all("/tmp/snapshot_projects");
+  }
+
+  std::shared_ptr<Table> table_;
+};
+
+TEST_F(PersistentCellStream, IgnoresWritesAfterCreation) {
+  auto stream = table_->GetUtilities()->CreateCellStream(
       std::make_shared<StringRangeSet>(StringRangeSet::All()), absl::nullopt);
   ASSERT_STATUS_OK(stream);
 
   std::vector<SetCellParams> after = {{"fam2", "col", 2000, "new"}};
-  ASSERT_STATUS_OK(SetCells(table, table_name, "row", after));
+  ASSERT_STATUS_OK(SetCells(table_, kTableName, "row", after));
 
   std::vector<std::string> values;
   for (; stream->HasValue(); stream->Next()) {
     values.push_back(stream->Value().value());
   }
   EXPECT_EQ((std::vector<std::string>{"old", "old"}), values);
-  std::filesystem::remove_all("/tmp/snapshot_projects");
 }
 
 }  // anonymous namespace
