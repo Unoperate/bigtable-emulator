@@ -79,7 +79,7 @@ TEST(CellStream, NextAllSupported) {
 class TestCell {
  public:
   TestCell(std::string row_key, std::string column_family,
-           std::string column_qualifier, std::chrono::milliseconds timestamp,
+           std::string column_qualifier, std::chrono::microseconds timestamp,
            std::string value, absl::optional<std::string> label = {})
       : row_key_(std::move(row_key)),
         column_family_(std::move(column_family)),
@@ -141,7 +141,7 @@ class TestCell {
   std::string row_key_;
   std::string column_family_;
   std::string column_qualifier_;
-  std::chrono::milliseconds timestamp_;
+  std::chrono::microseconds timestamp_;
   std::string value_;
   CellView view_;
   absl::optional<std::string> label_;
@@ -157,7 +157,7 @@ std::ostream& operator<<(std::ostream& stream, TestCell const& test_cell) {
   auto const& cell_view = test_cell.AsCellView();
   stream << "Cell(" << cell_view.row_key() << " " << cell_view.column_family()
          << ":" << cell_view.column_qualifier() << " @"
-         << cell_view.timestamp().count() << "ms: " << cell_view.value() << ")";
+         << cell_view.timestamp().count() << "us: " << cell_view.value() << ")";
   return stream;
 }
 

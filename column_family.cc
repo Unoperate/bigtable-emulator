@@ -55,14 +55,15 @@ bool MatchesAll(std::string_view value,
 
 StatusOr<ReadModifyWriteCellResult> ColumnRow::ReadModifyWrite(
     std::int64_t inc_value) {
-  auto system_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::system_clock::now().time_since_epoch());
+  std::chrono::microseconds const system_time =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::system_clock::now().time_since_epoch());
 
   if (cells_.empty()) {
     std::string value = google::cloud::internal::EncodeBigEndian(inc_value);
-    cells_[system_ms] = value;
+    cells_[system_time] = value;
 
-    return ReadModifyWriteCellResult{system_ms, std::move(value),
+    return ReadModifyWriteCellResult{system_time, std::move(value),
                                      absl::nullopt};
   }
 
@@ -77,11 +78,11 @@ StatusOr<ReadModifyWriteCellResult> ColumnRow::ReadModifyWrite(
   auto value = google::cloud::internal::EncodeBigEndian(
       inc_value + maybe_old_value.value());
 
-  if (latest_it->first < system_ms) {
+  if (latest_it->first < system_time) {
     // We need to add a cell with the current system timestamp
-    cells_[system_ms] = value;
+    cells_[system_time] = value;
 
-    return ReadModifyWriteCellResult{system_ms, std::move(value),
+    return ReadModifyWriteCellResult{system_time, std::move(value),
                                      absl::nullopt};
   }
 
@@ -95,12 +96,13 @@ StatusOr<ReadModifyWriteCellResult> ColumnRow::ReadModifyWrite(
 
 ReadModifyWriteCellResult ColumnRow::ReadModifyWrite(
     std::string const& append_value) {
-  auto system_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::system_clock::now().time_since_epoch());
+  std::chrono::microseconds const system_time =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::system_clock::now().time_since_epoch());
   if (cells_.empty()) {
-    cells_[system_ms] = append_value;
+    cells_[system_time] = append_value;
 
-    return ReadModifyWriteCellResult{system_ms, std::move(append_value),
+    return ReadModifyWriteCellResult{system_time, std::move(append_value),
                                      absl::nullopt};
   }
 
@@ -108,11 +110,11 @@ ReadModifyWriteCellResult ColumnRow::ReadModifyWrite(
 
   auto value = latest_it->second + append_value;
 
-  if (latest_it->first < system_ms) {
+  if (latest_it->first < system_time) {
     // We need to add a cell with the current system timestamp
-    cells_[system_ms] = value;
+    cells_[system_time] = value;
 
-    return ReadModifyWriteCellResult{system_ms, std::move(value),
+    return ReadModifyWriteCellResult{system_time, std::move(value),
                                      absl::nullopt};
   }
 
@@ -125,7 +127,7 @@ ReadModifyWriteCellResult ColumnRow::ReadModifyWrite(
 }
 
 absl::optional<std::string> ColumnRow::SetCell(
-    std::chrono::milliseconds timestamp, std::string const& value) {
+    std::chrono::microseconds timestamp, std::string const& value) {
   absl::optional<std::string> ret = absl::nullopt;
 
   auto cell_it = cells_.find(timestamp);
@@ -139,7 +141,7 @@ absl::optional<std::string> ColumnRow::SetCell(
 }
 
 StatusOr<absl::optional<std::string>> ColumnRow::UpdateCell(
-    std::chrono::milliseconds timestamp, std::string& value,
+    std::chrono::microseconds timestamp, std::string& value,
     std::function<StatusOr<std::string>(std::string const&,
                                         std::string&&)> const& update_fn) {
   absl::optional<std::string> ret = absl::nullopt;
@@ -170,14 +172,11 @@ std::vector<Cell> ColumnRow::DeleteTimeRange(
   }
   for (auto cell_it =
            maybe_end_micros
-               ? upper_bound(
-                     std::chrono::duration_cast<std::chrono::milliseconds>(
-                         std::chrono::microseconds(*maybe_end_micros)))
+               ? upper_bound(std::chrono::microseconds(*maybe_end_micros))
                : begin();
        cell_it != cells_.end() &&
-       cell_it->first >= std::chrono::duration_cast<std::chrono::milliseconds>(
-                             std::chrono::microseconds(
-                                 time_range.start_timestamp_micros()));) {
+       cell_it->first >=
+           std::chrono::microseconds(time_range.start_timestamp_micros());) {
     Cell cell = {std::move(cell_it->first), std::move(cell_it->second)};
     deleted_cells.emplace_back(std::move(cell));
     cells_.erase(cell_it++);
@@ -186,7 +185,7 @@ std::vector<Cell> ColumnRow::DeleteTimeRange(
 }
 
 absl::optional<Cell> ColumnRow::DeleteTimeStamp(
-    std::chrono::milliseconds timestamp) {
+    std::chrono::microseconds timestamp) {
   absl::optional<Cell> ret = absl::nullopt;
 
   auto cell_it = cells_.find(timestamp);
@@ -200,13 +199,13 @@ absl::optional<Cell> ColumnRow::DeleteTimeStamp(
 }
 
 absl::optional<std::string> ColumnFamilyRow::SetCell(
-    std::string const& column_qualifier, std::chrono::milliseconds timestamp,
+    std::string const& column_qualifier, std::chrono::microseconds timestamp,
     std::string const& value) {
   return columns_[column_qualifier].SetCell(timestamp, value);
 }
 
 StatusOr<absl::optional<std::string>> ColumnFamilyRow::UpdateCell(
-    std::string const& column_qualifier, std::chrono::milliseconds timestamp,
+    std::string const& column_qualifier, std::chrono::microseconds timestamp,
     std::string& value,
     std::function<StatusOr<std::string>(std::string const&,
                                         std::string&&)> const& update_fn) {
@@ -229,7 +228,7 @@ std::vector<Cell> ColumnFamilyRow::DeleteColumn(
 }
 
 absl::optional<Cell> ColumnFamilyRow::DeleteTimeStamp(
-    std::string const& column_qualifier, std::chrono::milliseconds timestamp) {
+    std::string const& column_qualifier, std::chrono::microseconds timestamp) {
   auto column_it = columns_.find(column_qualifier);
   if (column_it == columns_.end()) {
     return absl::nullopt;
@@ -277,13 +276,13 @@ Status ColumnFamily::ChooseCellUpdateFunction(
 
 absl::optional<std::string> InMemoryColumnFamily::SetCell(
     std::string const& row_key, std::string const& column_qualifier,
-    std::chrono::milliseconds timestamp, std::string const& value) {
+    std::chrono::microseconds timestamp, std::string const& value) {
   return rows_[row_key].SetCell(column_qualifier, timestamp, value);
 }
 
 StatusOr<absl::optional<std::string>> InMemoryColumnFamily::UpdateCell(
     std::string const& row_key, std::string const& column_qualifier,
-    std::chrono::milliseconds timestamp, std::string& value) {
+    std::chrono::microseconds timestamp, std::string& value) {
   return rows_[row_key].UpdateCell(column_qualifier, timestamp, value,
                                    update_cell_);
 }
@@ -336,7 +335,7 @@ std::vector<Cell> InMemoryColumnFamily::DeleteColumn(
 
 absl::optional<Cell> InMemoryColumnFamily::DeleteTimeStamp(
     std::string const& row_key, std::string const& column_qualifier,
-    std::chrono::milliseconds timestamp) {
+    std::chrono::microseconds timestamp) {
   auto row_it = rows_.find(row_key);
   if (row_it == rows_.end()) {
     return absl::nullopt;
@@ -499,7 +498,7 @@ CellView const& FilteredPersistentColumnFamilyStream::Value() const {
   auto const& curr_key = *curr_decoded_key_;
   if (!cur_value_) {
     cur_value_ = CellView(curr_key.row, column_family_name_, curr_key.col,
-                          std::chrono::milliseconds(curr_key.timestamp),
+                          std::chrono::microseconds(curr_key.timestamp),
                           curr_value_string_);
   }
   return cur_value_.value();

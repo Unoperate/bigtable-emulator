@@ -53,14 +53,14 @@ class PersistentRowTransaction;
 struct RestoreValue {
   InMemoryColumnFamily& column_family;
   std::string column_qualifier;
-  std::chrono::milliseconds timestamp;
+  std::chrono::microseconds timestamp;
   std::string value;
 };
 
 struct DeleteValue {
   InMemoryColumnFamily& column_family;
   std::string column_qualifier;
-  std::chrono::milliseconds timestamp;
+  std::chrono::microseconds timestamp;
 };
 
 google::bigtable::v2::ReadModifyWriteRowResponse
@@ -424,10 +424,10 @@ class RowTransaction {
   // the server time in case a timestamp <= 0 is provided.
   virtual Status SetCell(
       ::google::bigtable::v2::Mutation_SetCell const& set_cell,
-      absl::optional<std::chrono::milliseconds> timestamp_override) = 0;
+      absl::optional<std::chrono::microseconds> timestamp_override) = 0;
   virtual Status AddToCell(
       ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
-      absl::optional<std::chrono::milliseconds> timestamp_override) = 0;
+      absl::optional<std::chrono::microseconds> timestamp_override) = 0;
   ;
   Status MergeToCell(
       ::google::bigtable::v2::Mutation_MergeToCell const& merge_to_cell);
@@ -470,14 +470,14 @@ class InMemoryRowTransaction : public RowTransaction {
 
   Status AddToCell(
       ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
-      absl::optional<std::chrono::milliseconds> timestamp_override) override;
+      absl::optional<std::chrono::microseconds> timestamp_override) override;
 
   // timestamp_override, if provided, will be used instead of
   // set_cell.timestamp. The override is used to set the timestamp to
   // the server time in case a timestamp <= 0 is provided.
   Status SetCell(
       ::google::bigtable::v2::Mutation_SetCell const& set_cell,
-      absl::optional<std::chrono::milliseconds> timestamp_override) override;
+      absl::optional<std::chrono::microseconds> timestamp_override) override;
   Status DeleteFromColumn(
       ::google::bigtable::v2::Mutation_DeleteFromColumn const&
           delete_from_column) override;
@@ -510,10 +510,10 @@ class PersistentRowTransaction : public RowTransaction {
   Status commit() override;
   Status AddToCell(
       ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
-      absl::optional<std::chrono::milliseconds> timestamp_override) override;
+      absl::optional<std::chrono::microseconds> timestamp_override) override;
   Status SetCell(
       ::google::bigtable::v2::Mutation_SetCell const& set_cell,
-      absl::optional<std::chrono::milliseconds> timestamp_override) override;
+      absl::optional<std::chrono::microseconds> timestamp_override) override;
   Status DeleteFromColumn(
       ::google::bigtable::v2::Mutation_DeleteFromColumn const&
           delete_from_column) override;

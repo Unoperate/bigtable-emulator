@@ -954,6 +954,11 @@ Status Table::PrepareSchema() {
       btadmin::Table::TIMESTAMP_GRANULARITY_UNSPECIFIED) {
     schema_.set_granularity(btadmin::Table::MILLIS);
   }
+  if (schema_.granularity() != btadmin::Table::MILLIS) {
+    return InvalidArgumentError(
+        "Unsupported timestamp granularity.",
+        GCP_ERROR_INFO().WithMetadata("schema", schema_.DebugString()));
+  }
   if (schema_.cluster_states_size() > 0) {
     return InvalidArgumentError(
         "`cluster_states` not empty.",
@@ -1231,12 +1236,21 @@ Status Table::DoMutationsWithPossibleRollback(
     if (mutation.has_set_cell()) {
       auto const& set_cell = mutation.set_cell();
 
-      absl::optional<std::chrono::milliseconds> timestamp_override =
+      absl::optional<std::chrono::microseconds> timestamp_override =
           absl::nullopt;
 
       if (set_cell.timestamp_micros() < -1) {
         return InvalidArgumentError(
             "Timestamp micros cannot be < -1.",
+            GCP_ERROR_INFO().WithMetadata("mutation", mutation.DebugString()));
+      }
+
+      if (schema_.granularity() == btadmin::Table::MILLIS &&
+          set_cell.timestamp_micros() != -1 &&
+          set_cell.timestamp_micros() % 1000 != 0) {
+        return InvalidArgumentError(
+            "Timestamp micros must be a multiple of 1000 (millisecond "
+            "granularity).",
             GCP_ERROR_INFO().WithMetadata("mutation", mutation.DebugString()));
       }
 
@@ -1252,20 +1266,27 @@ Status Table::DoMutationsWithPossibleRollback(
     } else if (mutation.has_add_to_cell()) {
       auto const& add_to_cell = mutation.add_to_cell();
 
-      absl::optional<std::chrono::milliseconds> timestamp_override =
+      absl::optional<std::chrono::microseconds> timestamp_override =
           absl::nullopt;
 
-      std::chrono::milliseconds timestamp = std::chrono::milliseconds::zero();
+      std::chrono::microseconds timestamp = std::chrono::microseconds::zero();
 
       if (add_to_cell.has_timestamp() &&
           add_to_cell.timestamp().has_raw_timestamp_micros()) {
-        timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::microseconds(
-                add_to_cell.timestamp().raw_timestamp_micros()));
+        if (schema_.granularity() == btadmin::Table::MILLIS &&
+            add_to_cell.timestamp().raw_timestamp_micros() % 1000 != 0) {
+          return InvalidArgumentError(
+              "Timestamp micros must be a multiple of 1000 (millisecond "
+              "granularity).",
+              GCP_ERROR_INFO().WithMetadata("mutation",
+                                            mutation.DebugString()));
+        }
+        timestamp = std::chrono::microseconds(
+            add_to_cell.timestamp().raw_timestamp_micros());
       }
 
       // If no valid timestamp is provided, override with the system time.
-      if (timestamp <= std::chrono::milliseconds::zero()) {
+      if (timestamp <= std::chrono::microseconds::zero()) {
         timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch());
         timestamp_override.emplace(std::move(timestamp));
@@ -1570,7 +1591,7 @@ Table::ReadModifyWriteRow(
 // NOLINTBEGIN(readability-convert-member-functions-to-static)
 Status InMemoryRowTransaction::AddToCell(
     ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
-    absl::optional<std::chrono::milliseconds> timestamp_override) {
+    absl::optional<std::chrono::microseconds> timestamp_override) {
   auto status = utilities_->FindColumnFamily(add_to_cell);
   if (!status.ok()) {
     return status.status();
@@ -1589,27 +1610,21 @@ Status InMemoryRowTransaction::AddToCell(
 
   auto value = google::cloud::internal::EncodeBigEndian(int64_input);
 
-  std::chrono::milliseconds ts_ms;
-  if (timestamp_override.has_value()) {
-    ts_ms = timestamp_override.value();
-  } else {
-    ts_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::microseconds(
-            add_to_cell.timestamp().raw_timestamp_micros()));
-  }
+  auto const timestamp = timestamp_override.value_or(
+      std::chrono::microseconds(add_to_cell.timestamp().raw_timestamp_micros()));
 
   auto column_qualifier = add_to_cell.column_qualifier().raw_value();
   auto maybe_old_value =
-      cf->UpdateCell(row_key_, column_qualifier, ts_ms, value);
+      cf->UpdateCell(row_key_, column_qualifier, timestamp, value);
   if (!maybe_old_value) {
     return maybe_old_value.status();
   }
 
   if (!maybe_old_value.value()) {
-    DeleteValue delete_value{*cf, std::move(column_qualifier), ts_ms};
+    DeleteValue delete_value{*cf, std::move(column_qualifier), timestamp};
     undo_.emplace(std::move(delete_value));
   } else {
-    RestoreValue restore_value{*cf, std::move(column_qualifier), ts_ms,
+    RestoreValue restore_value{*cf, std::move(column_qualifier), timestamp,
                                std::move(maybe_old_value.value().value())};
     undo_.emplace(std::move(restore_value));
   }
@@ -1632,16 +1647,11 @@ Status InMemoryRowTransaction::DeleteFromColumn(
     return maybe_column_family.status();
   }
 
-  // We need to check if the given timerange is empty or reversed, but
-  // only up to the server's time accuracy (in our case, milliseconds)
-  // - For example a time range of [1000, 1200] would be empty.
   if (delete_from_column.has_time_range()) {
-    auto start = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::microseconds(
-            delete_from_column.time_range().start_timestamp_micros()));
-    auto end = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::microseconds(
-            delete_from_column.time_range().end_timestamp_micros()));
+    auto const start = std::chrono::microseconds(
+        delete_from_column.time_range().start_timestamp_micros());
+    auto const end = std::chrono::microseconds(
+        delete_from_column.time_range().end_timestamp_micros());
 
     // An end timestamp micros of 0 is to be interpreted as infinity,
     // so we allow that.
@@ -1649,8 +1659,7 @@ Status InMemoryRowTransaction::DeleteFromColumn(
         delete_from_column.time_range().end_timestamp_micros() != 0) {
       return InvalidArgumentError(
           "empty or reversed time range: the end timestamp must be more than "
-          "the start timestamp when they are truncated to the server's time "
-          "precision (milliseconds)",
+          "the start timestamp",
           GCP_ERROR_INFO().WithMetadata("delete_from_column proto",
                                         delete_from_column.DebugString()));
     }
@@ -1742,7 +1751,7 @@ Status InMemoryRowTransaction::DeleteFromFamily(
 // the server time in case a timestamp <= 0 is provided.
 Status InMemoryRowTransaction::SetCell(
     ::google::bigtable::v2::Mutation_SetCell const& set_cell,
-    absl::optional<std::chrono::milliseconds> timestamp_override) {
+    absl::optional<std::chrono::microseconds> timestamp_override) {
   auto maybe_column_family = utilities_->FindColumnFamily(set_cell);
   if (!maybe_column_family) {
     return maybe_column_family.status();
@@ -1750,8 +1759,7 @@ Status InMemoryRowTransaction::SetCell(
 
   auto const& column_family = maybe_column_family.value();
 
-  auto timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::microseconds(set_cell.timestamp_micros()));
+  auto timestamp = std::chrono::microseconds(set_cell.timestamp_micros());
 
   if (timestamp_override.has_value()) {
     timestamp = timestamp_override.value();
@@ -1787,7 +1795,7 @@ Status PersistentRowTransaction::commit() {
 
 Status PersistentRowTransaction::SetCell(
     ::google::bigtable::v2::Mutation_SetCell const& set_cell,
-    absl::optional<std::chrono::milliseconds> timestamp_override) {
+    absl::optional<std::chrono::microseconds> timestamp_override) {
   auto maybe_column_family = utilities_->FindColumnFamily(set_cell);
   if (!maybe_column_family) {
     return maybe_column_family.status();
@@ -1795,20 +1803,17 @@ Status PersistentRowTransaction::SetCell(
 
   auto const& column_family = maybe_column_family.value();
 
-  auto timestamp = set_cell.timestamp_micros();
-  if (timestamp_override.has_value()) {
-    timestamp = std::chrono::duration_cast<std::chrono::microseconds>(
-                    timestamp_override.value())
-                    .count();
-  }
+  auto const timestamp = timestamp_override.value_or(
+      std::chrono::microseconds(set_cell.timestamp_micros()));
 
   std::cout << "Writing to column family: "
             << column_family->GetRaw()->GetName() << "; row key: " << row_key_
             << "; column: " << set_cell.column_qualifier()
-            << "; value: " << set_cell.value() << "; timestamp: " << timestamp
-            << std::endl;
+            << "; value: " << set_cell.value()
+            << "; timestamp: " << timestamp.count() << std::endl;
   std::string prepared_key =
-      KeyCoder::Encode(row_key_, set_cell.column_qualifier(), timestamp);
+      KeyCoder::Encode(row_key_, set_cell.column_qualifier(),
+                       static_cast<std::uint64_t>(timestamp.count()));
   rocksdb::Status status =
       txn_->Put(column_family->GetRaw(), prepared_key, set_cell.value());
 
@@ -1823,7 +1828,7 @@ Status PersistentRowTransaction::SetCell(
 
 Status PersistentRowTransaction::AddToCell(
     ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
-    absl::optional<std::chrono::milliseconds> timestamp_override) {
+    absl::optional<std::chrono::microseconds> timestamp_override) {
   auto find_status = utilities_->FindColumnFamily(add_to_cell);
   if (!find_status.ok()) {
     return find_status.status();
@@ -1842,12 +1847,8 @@ Status PersistentRowTransaction::AddToCell(
 
   auto value = google::cloud::internal::EncodeBigEndian(int64_input);
 
-  auto timestamp = add_to_cell.timestamp().raw_timestamp_micros();
-  if (timestamp_override.has_value()) {
-    timestamp = std::chrono::duration_cast<std::chrono::microseconds>(
-                    timestamp_override.value())
-                    .count();
-  }
+  auto const timestamp = timestamp_override.value_or(
+      std::chrono::microseconds(add_to_cell.timestamp().raw_timestamp_micros()));
 
   rocksdb::ColumnFamilyHandle* raw_cf = cf->GetRaw();
 
@@ -1886,8 +1887,9 @@ Status PersistentRowTransaction::AddToCell(
     new_value = maybe_result.value();
   }
 
-  std::string new_key = KeyCoder::Encode(
-      row_key_, add_to_cell.column_qualifier().raw_value(), timestamp);
+  std::string new_key =
+      KeyCoder::Encode(row_key_, add_to_cell.column_qualifier().raw_value(),
+                       static_cast<std::uint64_t>(timestamp.count()));
   status = txn_->Put(raw_cf, new_key, std::move(new_value));
   if (!status.ok()) {
     return InternalError(
@@ -1915,15 +1917,12 @@ Status PersistentRowTransaction::DeleteFromColumn(
     return maybe_column_family.status();
   }
 
-  // We need to check if the given timerange is empty or reversed, but
-  // only up to the server's time accuracy (in our case, milliseconds)
-  // - For example a time range of [1000, 1200] would be empty.
   uint64_t start_count = std::numeric_limits<uint64_t>::max();
   uint64_t end_count = std::numeric_limits<uint64_t>::min();
   if (delete_from_column.has_time_range()) {
-    auto start = std::chrono::microseconds(
+    auto const start = std::chrono::microseconds(
         delete_from_column.time_range().start_timestamp_micros());
-    auto end = std::chrono::microseconds(
+    auto const end = std::chrono::microseconds(
         delete_from_column.time_range().end_timestamp_micros());
 
     // An end timestamp micros of 0 is to be interpreted as infinity,
@@ -1932,8 +1931,7 @@ Status PersistentRowTransaction::DeleteFromColumn(
         delete_from_column.time_range().end_timestamp_micros() != 0) {
       return InvalidArgumentError(
           "empty or reversed time range: the end timestamp must be more than "
-          "the start timestamp when they are truncated to the server's time "
-          "precision (milliseconds)",
+          "the start timestamp",
           GCP_ERROR_INFO().WithMetadata("delete_from_column proto",
                                         delete_from_column.DebugString()));
     }
@@ -2170,11 +2168,10 @@ PersistentRowTransaction::ReadModifyWriteRow(
     cf_it->Seek(column_prefix);
 
     // 3. Main logic
-    uint64_t system_ms =
+    std::chrono::microseconds const system_time =
         std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch())
-            .count() *
-        1000;
+            std::chrono::system_clock::now().time_since_epoch());
+    auto const system_micros = static_cast<uint64_t>(system_time.count());
     if (!cf_it->Valid()) {
       std::string value;
       if (rule.has_append_value()) {
@@ -2185,12 +2182,10 @@ PersistentRowTransaction::ReadModifyWriteRow(
       }
       txn_->Put(column_family->GetRaw(),
                 KeyCoder::Encode(request.row_key(), rule.column_qualifier(),
-                                 system_ms),
+                                 system_micros),
                 value);
 
-      auto result_timestamp =
-          std::chrono::duration_cast<std::chrono::milliseconds>(
-              std::chrono::microseconds(system_ms));
+      auto result_timestamp = system_time;
       tmp_families[rule.family_name()].SetCell(
           request.row_key(), rule.column_qualifier(), result_timestamp,
           std::move(value));
@@ -2209,15 +2204,13 @@ PersistentRowTransaction::ReadModifyWriteRow(
     // the increment amount.
     if (decoded_key.row != request.row_key() ||
         decoded_key.col != rule.column_qualifier()) {
-      auto result_timestamp =
-          std::chrono::duration_cast<std::chrono::milliseconds>(
-              std::chrono::microseconds(system_ms));
+      auto result_timestamp = system_time;
       tmp_families[rule.family_name()].SetCell(
           request.row_key(), rule.column_qualifier(), result_timestamp,
           rule.append_value());
       txn_->Put(column_family->GetRaw(),
                 KeyCoder::Encode(request.row_key(), rule.column_qualifier(),
-                                 system_ms),
+                                 system_micros),
                 rule.append_value());
       continue;
     }
@@ -2250,12 +2243,9 @@ PersistentRowTransaction::ReadModifyWriteRow(
           rule.increment_amount() + maybe_prev_value_int.value());
     }
 
-    auto result_timestamp =
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::microseconds(system_ms));
-    if (decoded_key.timestamp > system_ms) {
-      result_timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::microseconds(decoded_key.timestamp));
+    auto result_timestamp = system_time;
+    if (decoded_key.timestamp > system_micros) {
+      result_timestamp = std::chrono::microseconds(decoded_key.timestamp);
       status = txn_->Delete(column_family->GetRaw(), cf_it->key());
       if (!status.ok()) {
         return InternalError(
@@ -2270,7 +2260,7 @@ PersistentRowTransaction::ReadModifyWriteRow(
       }
     } else {
       std::string new_key = KeyCoder::Encode(
-          request.row_key(), rule.column_qualifier(), system_ms);
+          request.row_key(), rule.column_qualifier(), system_micros);
       status = txn_->Put(column_family->GetRaw(), new_key, value);
       if (!status.ok()) {
         return InternalError(
@@ -2304,9 +2294,7 @@ FamiliesToReadModifyWriteResponse(
         col->set_qualifier(cfr.first);
         for (auto const& cr : cfr.second) {
           auto* cell = col->add_cells();
-          cell->set_timestamp_micros(
-              std::chrono::duration_cast<std::chrono::microseconds>(cr.first)
-                  .count());
+          cell->set_timestamp_micros(cr.first.count());
           cell->set_value(std::move(cr.second));
         }
       }

@@ -26,6 +26,7 @@
 #include <google/bigtable/v2/bigtable.pb.h>
 #include <google/bigtable/v2/data.pb.h>
 #include <google/protobuf/text_format.h>
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <chrono>
 #include <cstdint>
@@ -41,6 +42,7 @@ namespace google {
 namespace cloud {
 namespace bigtable {
 namespace emulator {
+using ::google::cloud::testing_util::StatusIs;
 using ::google::protobuf::TextFormat;
 using std::string;
 
@@ -190,7 +192,7 @@ Status HasPersistentColumn(
   return Status();
 }
 
-StatusOr<std::map<std::chrono::milliseconds, std::string>> GetInMemoryColumn(
+StatusOr<std::map<std::chrono::microseconds, std::string>> GetInMemoryColumn(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key,
     std::string const& column_qualifier) {
@@ -221,13 +223,13 @@ StatusOr<std::map<std::chrono::milliseconds, std::string>> GetInMemoryColumn(
         GCP_ERROR_INFO().WithMetadata("column qualifier", column_qualifier));
   }
 
-  std::map<std::chrono::milliseconds, std::string> ret(
+  std::map<std::chrono::microseconds, std::string> ret(
       column_row_it->second.begin(), column_row_it->second.end());
 
   return ret;
 }
 
-StatusOr<std::map<std::chrono::milliseconds, std::string>> GetPersistentColumn(
+StatusOr<std::map<std::chrono::microseconds, std::string>> GetPersistentColumn(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key,
     std::string const& column_qualifier) {
@@ -247,13 +249,12 @@ StatusOr<std::map<std::chrono::milliseconds, std::string>> GetPersistentColumn(
   auto iter = utilities->GetIterator(cf);
   iter->Seek(column_prefix);
 
-  std::map<std::chrono::milliseconds, std::string> ret;
+  std::map<std::chrono::microseconds, std::string> ret;
   for (; iter->Valid() && iter->key().starts_with(column_prefix);
        iter->Next()) {
     auto decoded = KeyCoder::Decode(iter->key().ToStringView());
     if (!decoded) return decoded.status();
-    ret.emplace(std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::microseconds(decoded->timestamp)),
+    ret.emplace(std::chrono::microseconds(decoded->timestamp),
                 iter->value().ToString());
   }
   if (ret.empty()) {
@@ -539,7 +540,7 @@ TEST(InMemoryTransactionRollback, SetCellBasicFunction) {
   auto const* const row_key = "0";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
-  auto const timestamp_micros = 1234;
+  auto const timestamp_micros = 1000;
   auto const* data = "test";
 
   std::vector<std::string> column_families = {column_family_name};
@@ -570,7 +571,7 @@ TEST(PersistentTransactionRollback, SetCellBasicFunction) {
   auto const* const row_key = "0";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
-  auto const timestamp_micros = 1234;
+  auto const timestamp_micros = 1000;
   auto const* data = "test";
 
   std::vector<std::string> column_families = {column_family_name};
@@ -1026,7 +1027,7 @@ TEST(InMemoryTransactionRollback, DeleteFromFamilyBasicFunction) {
   auto const* const row_key = "0";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
-  auto const timestamp_micros = 1234;
+  auto const timestamp_micros = 1000;
   auto const* data = "test";
 
   auto const* const second_column_family_name = "test2";
@@ -1075,7 +1076,7 @@ TEST(PersistentTransactionRollback, DeleteFromFamilyBasicFunction) {
   auto const* const row_key = "0";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
-  auto const timestamp_micros = 1234;
+  auto const timestamp_micros = 1000;
   auto const* data = "test";
 
   auto const* const second_column_family_name = "test2";
@@ -1129,7 +1130,7 @@ TEST(InMemoryTransactionRollback, DeleteFromFamilyRollback) {
   auto const* const row_key = "0";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
-  auto const timestamp_micros = 1234;
+  auto const timestamp_micros = 1000;
   auto const* data = "test";
 
   // Failure of one of the mutations is simalted by having a mutation
@@ -1187,7 +1188,7 @@ TEST(PersistentTransactionRollback, DeleteFromFamilyRollback) {
   auto const* const row_key = "0";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
-  auto const timestamp_micros = 1234;
+  auto const timestamp_micros = 1000;
   auto const* data = "test";
 
   // Failure of one of the mutations is simalted by having a mutation
@@ -2826,6 +2827,91 @@ TEST(PersistentReadModifyWrite, RollbackOlderTimestamp) {
 
   ASSERT_STATUS_OK(HasPersistentCell(table, "column_family", "0", "column_1",
                                      far_past_us, "old"));
+  std::filesystem::remove_all("/tmp/mutation_projects");
+}
+
+TEST(MutationTimestampGranularity, NonMillisecondTimestampsRejected) {
+  auto const* const table_name =
+      "mutation_projects/test/instances/test/tables/test";
+  auto const* const row_key = "0";
+  auto const* const plain_family = "plain";
+  auto const* const aggregate_family = "aggregate";
+  auto const* const column_qualifier = "column_qualifier";
+  auto const timestamp_micros = 1234;
+
+  auto maybe_table = Table::Create(
+      CreateSchema(
+          table_name,
+          {{plain_family, ::google::bigtable::admin::v2::ColumnFamily()},
+           {aggregate_family,
+            MakeBEAggregateCFProto(
+                google::bigtable::admin::v2::Type::Aggregate::kSum)}}),
+      false);
+  ASSERT_STATUS_OK(maybe_table);
+  auto table = maybe_table.value();
+
+  std::vector<SetCellParams> set_cell{
+      {plain_family, column_qualifier, timestamp_micros, "v"},
+  };
+  EXPECT_THAT(SetCells(table, table_name, row_key, set_cell),
+              StatusIs(StatusCode::kInvalidArgument));
+  EXPECT_FALSE(HasInMemoryRow(table, plain_family, row_key).ok());
+
+  ::google::bigtable::v2::MutateRowRequest add_to_cell_request;
+  add_to_cell_request.set_table_name(table_name);
+  add_to_cell_request.set_row_key(row_key);
+  auto* add_to_cell =
+      add_to_cell_request.add_mutations()->mutable_add_to_cell();
+  add_to_cell->set_family_name(aggregate_family);
+  add_to_cell->mutable_column_qualifier()->set_raw_value(column_qualifier);
+  add_to_cell->mutable_timestamp()->set_raw_timestamp_micros(timestamp_micros);
+  add_to_cell->mutable_input()->set_int_value(100);
+  EXPECT_THAT(table->MutateRow(add_to_cell_request),
+              StatusIs(StatusCode::kInvalidArgument));
+  EXPECT_FALSE(HasInMemoryRow(table, aggregate_family, row_key).ok());
+}
+
+TEST(MutationTimestampGranularity, UnsupportedGranularityRejected) {
+  auto schema =
+      CreateSchema("mutation_projects/test/instances/test/tables/test",
+                   {{"plain", ::google::bigtable::admin::v2::ColumnFamily()}});
+  schema.set_granularity(
+      static_cast<::google::bigtable::admin::v2::Table::TimestampGranularity>(
+          2));
+
+  EXPECT_THAT(Table::Create(schema, false),
+              StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST(PersistentMutationTimestamp, KeysAndStreamsUseMicroseconds) {
+  auto const* const table_name =
+      "mutation_projects/test/instances/test/tables/test";
+  auto const* const row_key = "0";
+  auto const* const column_family_name = "test";
+  auto const* const column_qualifier = "test";
+
+  std::vector<std::string> column_families = {column_family_name};
+  std::filesystem::remove_all("/tmp/mutation_projects");
+  auto maybe_table = CreateTable(table_name, column_families, true);
+  ASSERT_STATUS_OK(maybe_table);
+  auto table = maybe_table.value();
+
+  std::vector<SetCellParams> v{
+      {column_family_name, column_qualifier, 1000, "v"},
+  };
+  ASSERT_STATUS_OK(SetCells(table, table_name, row_key, v));
+
+  auto column =
+      GetPersistentColumn(table, column_family_name, row_key, column_qualifier);
+  ASSERT_STATUS_OK(column);
+  ASSERT_EQ(1, column->size());
+  EXPECT_EQ(std::chrono::microseconds(1000), column->begin()->first);
+
+  auto stream = table->GetUtilities()->CreateCellStream(
+      std::make_shared<StringRangeSet>(StringRangeSet::All()), absl::nullopt);
+  ASSERT_STATUS_OK(stream);
+  ASSERT_TRUE(stream->HasValue());
+  EXPECT_EQ(std::chrono::microseconds(1000), (*stream)->timestamp());
   std::filesystem::remove_all("/tmp/mutation_projects");
 }
 

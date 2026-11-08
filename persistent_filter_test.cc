@@ -29,7 +29,7 @@ bool const kClosed = false;
 struct StreamedCell {
   std::string row;
   std::string column;
-  std::chrono::milliseconds timestamp;
+  std::chrono::microseconds timestamp;
   std::string value;
 
   bool operator==(StreamedCell const& other) const {
@@ -40,7 +40,7 @@ struct StreamedCell {
 
 void PrintTo(StreamedCell const& cell, std::ostream* os) {
   *os << "{" << cell.row << ", " << cell.column << ", "
-      << cell.timestamp.count() << "ms, " << cell.value << "}";
+      << cell.timestamp.count() << "us, " << cell.value << "}";
 }
 
 class PersistentColumnFamilyStreamTest : public ::testing::Test {
@@ -132,9 +132,9 @@ static std::vector<std::string> Rows(std::vector<StreamedCell> const& cells) {
   return res;
 }
 
-static std::vector<std::chrono::milliseconds> Timestamps(
+static std::vector<std::chrono::microseconds> Timestamps(
     std::vector<StreamedCell> const& cells) {
-  std::vector<std::chrono::milliseconds> res;
+  std::vector<std::chrono::microseconds> res;
   for (auto const& cell : cells) {
     res.push_back(cell.timestamp);
   }
@@ -358,7 +358,7 @@ TEST_F(PersistentColumnFamilyStreamTest, TimestampRangeAll) {
   Populate(data);
 
   auto result = RunStream(TimestampFilters(TimestampRangeSet::All()));
-  ASSERT_EQ(std::vector<std::chrono::milliseconds>({2_ms, 1_ms, 0_ms}),
+  ASSERT_EQ(std::vector<std::chrono::microseconds>({2_ms, 1_ms, 0_ms}),
             Timestamps(result));
 }
 
@@ -372,7 +372,7 @@ TEST_F(PersistentColumnFamilyStreamTest, TimestampRangeEmpty) {
 
   auto result =
       RunStream({TimestampRange{TimestampRangeSet::Range(1_ms, 1_ms)}});
-  ASSERT_EQ(std::vector<std::chrono::milliseconds>(), Timestamps(result));
+  ASSERT_EQ(std::vector<std::chrono::microseconds>(), Timestamps(result));
 }
 
 TEST_F(PersistentColumnFamilyStreamTest, TimestampRangeFiniteEndExclusive) {
@@ -386,7 +386,7 @@ TEST_F(PersistentColumnFamilyStreamTest, TimestampRangeFiniteEndExclusive) {
   auto ts_set = TimestampRangeSet::Empty();
   ts_set.Sum(TimestampRangeSet::Range(1_ms, 3_ms));
   auto result = RunStream(TimestampFilters(ts_set));
-  ASSERT_EQ(std::vector<std::chrono::milliseconds>({2_ms, 1_ms}),
+  ASSERT_EQ(std::vector<std::chrono::microseconds>({2_ms, 1_ms}),
             Timestamps(result));
 }
 
@@ -401,7 +401,7 @@ TEST_F(PersistentColumnFamilyStreamTest, TimestampRangeUnboundedEnd) {
   auto ts_set = TimestampRangeSet::Empty();
   ts_set.Sum(TimestampRangeSet::Range(1_ms, 0_ms));
   auto result = RunStream(TimestampFilters(ts_set));
-  ASSERT_EQ(std::vector<std::chrono::milliseconds>({4_ms, 3_ms, 2_ms, 1_ms}),
+  ASSERT_EQ(std::vector<std::chrono::microseconds>({4_ms, 3_ms, 2_ms, 1_ms}),
             Timestamps(result));
 }
 
@@ -424,7 +424,7 @@ TEST_F(PersistentColumnFamilyStreamTest, TimestampRangesAdjacentMerge) {
   ts_set.Sum(TimestampRangeSet::Range(5_ms, 8_ms));
 
   auto result = RunStream(TimestampFilters(ts_set));
-  ASSERT_EQ(std::vector<std::chrono::milliseconds>(
+  ASSERT_EQ(std::vector<std::chrono::microseconds>(
                 {7_ms, 6_ms, 5_ms, 4_ms, 3_ms, 2_ms, 1_ms}),
             Timestamps(result));
 }
@@ -448,7 +448,7 @@ TEST_F(PersistentColumnFamilyStreamTest, TimestampFiltersIntersect) {
   ts_set.Sum(TimestampRangeSet::Range(6_ms, 8_ms));
 
   auto result = RunStream(TimestampFilters(ts_set));
-  ASSERT_EQ(std::vector<std::chrono::milliseconds>({}), Timestamps(result));
+  ASSERT_EQ(std::vector<std::chrono::microseconds>({}), Timestamps(result));
 }
 
 TEST_F(PersistentColumnFamilyStreamTest, RowRegexNoMatch) {
