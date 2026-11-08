@@ -483,7 +483,11 @@ FilteredPersistentColumnFamilyStream::FilteredPersistentColumnFamilyStream(
                                  std::move(row_set)),
       handle_(std::move(handle)),
       db_(std::move(db)),
-      snapshot_(std::move(snapshot)) {}
+      snapshot_(std::move(snapshot)) {
+  rocksdb::ReadOptions opts;
+  opts.snapshot = snapshot_->snapshot();
+  it_.reset(db_->NewIterator(opts, handle_.get()));
+}
 
 bool FilteredPersistentColumnFamilyStream::HasValue() const {
   InitializeIfNeeded();
@@ -627,10 +631,6 @@ void FilteredPersistentColumnFamilyStream::JumpToNextValid() const {
 void FilteredPersistentColumnFamilyStream::InitializeIfNeeded() const {
   if (initialized_) return;
   initialized_ = true;
-
-  rocksdb::ReadOptions opts;
-  opts.snapshot = snapshot_->snapshot();
-  it_.reset(db_->NewIterator(opts, handle_.get()));
 
   auto const& ranges = row_ranges_->disjoint_ranges();
   row_filter_pos_ = ranges.begin();
