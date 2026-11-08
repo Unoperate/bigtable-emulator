@@ -25,6 +25,7 @@
 #include "range_set.h"
 #include "rocksdb/utilities/transaction_db.h"
 #include <google/bigtable/admin/v2/types.pb.h>
+#include <cassert>
 #include <chrono>
 #include <cstddef>
 #include <functional>
@@ -708,7 +709,7 @@ class FilteredPersistentColumnFamilyStream : public FilteredColumnFamilyStream {
   mutable std::set<TimestampRangeSet::Range,
                    TimestampRangeSet::Range::StartLess>::reverse_iterator
       ts_filter_pos_;
-  mutable std::string current_row_key_tracker_;
+  mutable absl::optional<std::string> current_row_key_tracker_;
   mutable absl::optional<std::string> current_col_key_tracker_;
 
   mutable std::unique_ptr<rocksdb::Iterator> it_;
