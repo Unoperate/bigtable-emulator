@@ -46,11 +46,6 @@ Status SetCells(
   return table->MutateRow(mutation_request);
 }
 
-void DeletePersistentDB() {
-  std::filesystem::path target = "/tmp/projects";
-  std::filesystem::remove_all(target);
-}
-
 ::google::bigtable::admin::v2::Table CreateSchema(
     std::string const& table_name,
     std::map<std::string, ::google::bigtable::admin::v2::ColumnFamily> const&

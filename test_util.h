@@ -44,8 +44,6 @@ StatusOr<std::shared_ptr<Table>> CreateTable(
     std::string const& table_name, std::vector<std::string>& column_families,
     bool should_persist);
 
-void DeletePersistentDB();
-
 ::google::bigtable::admin::v2::Table CreateSchema(
     std::string const& table_name,
     std::map<std::string, ::google::bigtable::admin::v2::ColumnFamily> const&

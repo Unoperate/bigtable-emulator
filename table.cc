@@ -41,7 +41,6 @@
 #include <cstddef>
 #include <cstdlib>
 #include <functional>
-#include <iostream>
 #include <map>
 #include <memory>
 #include <ostream>
@@ -303,7 +302,7 @@ StatusOr<std::shared_ptr<TableOperations>> InMemoryTableOperations::Create(
                                     std::make_shared<InMemoryColumnFamily>());
     }
   }
-  return std::shared_ptr<TableOperations>(res);
+  return std::shared_ptr<TableOperations>(std::move(res));
 }
 
 std::unique_ptr<RowTransaction> InMemoryTableOperations::NewRowTransaction(
@@ -364,8 +363,6 @@ InMemoryTableOperations::ModifyColumnFamilies(
                              GCP_ERROR_INFO().WithMetadata(
                                  "modification", modification.DebugString()));
       }
-
-      using google::protobuf::util::FieldMaskUtil;
 
       using google::protobuf::util::FieldMaskUtil;
       google::protobuf::FieldMask effective_mask;
@@ -494,7 +491,8 @@ StatusOr<std::shared_ptr<TableOperations>> PersistentTableOperations::CreateNew(
         GCP_ERROR_INFO().WithMetadata("path", db_path.string()));
   }
 
-  std::shared_ptr<PersistentTableOperations> res(new PersistentTableOperations);
+  std::shared_ptr<PersistentTableOperations> res =
+      std::make_shared<PersistentTableOperations>();
   res->db_.reset(raw_db);
   res->table_name_ = schema.name();
 
@@ -629,7 +627,8 @@ PersistentTableOperations::OpenExisting(
         GCP_ERROR_INFO().WithMetadata("path", db_path.string()));
   }
 
-  std::shared_ptr<PersistentTableOperations> res(new PersistentTableOperations);
+  std::shared_ptr<PersistentTableOperations> res =
+      std::make_shared<PersistentTableOperations>();
   res->db_.reset(raw_db);
   res->table_name_ = schema.name();
 
@@ -841,10 +840,7 @@ PersistentTableOperations::ModifyColumnFamilies(
 
 Status PersistentTableOperations::ReconcileColumnFamiliesToTarget(
     btadmin::Table const& target_schema) {
-  for (auto const& kv : target_schema.column_families()) {
-    auto const& cf_name = kv.first;
-    auto const& cf_def = kv.second;
-
+  for (auto const& [cf_name, cf_def] : target_schema.column_families()) {
     if (column_families_.find(cf_name) != column_families_.end()) continue;
 
     std::shared_ptr<PersistentColumnFamily> cf;
@@ -937,11 +933,8 @@ PersistentTableOperations::LoadSchema() const {
 StatusOr<std::shared_ptr<Table>> Table::Create(
     google::bigtable::admin::v2::Table schema, bool should_persist,
     std::string const& data_root) {
-  std::shared_ptr<Table> res(new Table);
-  auto status = res->Construct(std::move(schema), should_persist, data_root,
-                               OpenMode::kCreateNew);
-  if (!status.ok()) return status;
-  return res;
+  return Open(std::move(schema), should_persist, data_root,
+              OpenMode::kCreateNew);
 }
 
 google::bigtable::admin::v2::Table Table::GetSchema() const {
@@ -1117,24 +1110,25 @@ Status Table::SampleRowKeys(
   return Status();
 }
 
-Status Table::Construct(google::bigtable::admin::v2::Table schema,
-                        bool should_persist, std::string const& data_root,
-                        OpenMode mode) {
-  schema_ = std::move(schema);
+StatusOr<std::shared_ptr<Table>> Table::Open(
+    google::bigtable::admin::v2::Table schema, bool should_persist,
+    std::string const& data_root, OpenMode mode) {
+  std::shared_ptr<Table> res(new Table);
+  res->schema_ = std::move(schema);
 
-  Status parse_result = PrepareSchema();
+  Status parse_result = res->PrepareSchema();
   if (!parse_result.ok()) return parse_result;
 
   StatusOr<std::shared_ptr<TableOperations>> maybe_utilities;
   if (!should_persist) {
-    maybe_utilities = InMemoryTableOperations::Create(schema_);
+    maybe_utilities = InMemoryTableOperations::Create(res->schema_);
   } else {
     if (mode == OpenMode::kCreateNew) {
       maybe_utilities =
-          PersistentTableOperations::CreateNew(data_root, schema_);
+          PersistentTableOperations::CreateNew(data_root, res->schema_);
     } else {
       maybe_utilities =
-          PersistentTableOperations::OpenExisting(data_root, schema_);
+          PersistentTableOperations::OpenExisting(data_root, res->schema_);
     }
   }
 
@@ -1151,30 +1145,20 @@ Status Table::Construct(google::bigtable::admin::v2::Table schema,
   return Status();
 }
 
-// NOLINTBEGIN(readability-function-cognitive-complexity)
 StatusOr<btadmin::Table> Table::ModifyColumnFamilies(
     btadmin::ModifyColumnFamiliesRequest const& request) {
-  std::cout << "Modify column families: " << request.DebugString() << std::endl;
   auto lock_scope = utilities_->LockScope(true);
 
   auto maybe_new_schema = utilities_->ModifyColumnFamilies(request, schema_);
   if (!maybe_new_schema) {
     return maybe_new_schema.status();
   }
-  auto new_schema = maybe_new_schema.value();
-
-  schema_ = new_schema;
-  auto s = utilities_->PersistSchema(schema_);
-  if (!s.ok()) return s;
-
-  return new_schema;
+  schema_ = *std::move(maybe_new_schema);
+  return schema_;
 }
-// NOLINTEND(readability-function-cognitive-complexity)
 
 Status Table::Update(google::bigtable::admin::v2::Table const& new_schema,
                      google::protobuf::FieldMask const& to_update) {
-  std::cout << "Update schema: " << new_schema.DebugString()
-            << " mask: " << to_update.DebugString() << std::endl;
   using google::protobuf::util::FieldMaskUtil;
 
   google::protobuf::FieldMask allowed_mask;
@@ -1219,11 +1203,7 @@ StatusOr<std::shared_ptr<Table>> Table::Load(std::string const& table_name,
                                              std::string const& data_root) {
   google::bigtable::admin::v2::Table placeholder;
   placeholder.set_name(table_name);
-  std::shared_ptr<Table> res(new Table);
-  auto st = res->Construct(std::move(placeholder), true, data_root,
-                           OpenMode::kOpenExisting);
-  if (!st.ok()) return st;
-  return res;
+  return Open(std::move(placeholder), true, data_root, OpenMode::kOpenExisting);
 }
 
 Status Table::DoMutationsWithPossibleRollback(
@@ -1475,8 +1455,7 @@ Status Table::ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
   auto lock_scope = utilities_->LockScope(false);
   StatusOr<CellStream> maybe_stream;
   if (request.has_filter()) {
-    maybe_stream =
-        utilities_->CreateCellStream(row_set, std::move(request.filter()));
+    maybe_stream = utilities_->CreateCellStream(row_set, request.filter());
   } else {
     maybe_stream = utilities_->CreateCellStream(row_set, absl::nullopt);
   }
@@ -1489,13 +1468,6 @@ Status Table::ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
   absl::optional<std::string> current_row_key;
   CellStream& stream = *maybe_stream;
   for (; stream; ++stream) {
-    std::cout << "Row: " << stream->row_key()
-              << " column_family: " << stream->column_family()
-              << " column_qualifier: " << stream->column_qualifier()
-              << " column_timestamp: " << stream->timestamp().count()
-              << " column_value: " << stream->value() << " label: "
-              << (stream->HasLabel() ? stream->label() : std::string("unset"))
-              << std::endl;
     if (request.rows_limit() > 0) {
       if (!current_row_key.has_value() ||
           stream->row_key() != current_row_key.value()) {
@@ -1509,16 +1481,13 @@ Status Table::ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
     }
 
     if (!row_streamer.Stream(*stream)) {
-      std::cout << "HOW?" << std::endl;
       return AbortedError("Stream closed by the client.", GCP_ERROR_INFO());
     }
   }
 
   if (!row_streamer.Flush(true)) {
-    std::cout << "Flush failed?" << std::endl;
     return AbortedError("Stream closed by the client.", GCP_ERROR_INFO());
   }
-  std::cout << "Print stop" << std::endl;
   return Status();
 }
 
@@ -1567,7 +1536,6 @@ Status Table::DropRowRange(
                                       request.DebugString()));
   }
 
-  std::cout << "START" << std::endl;
   Status status = utilities_->DropRowRange(row_key_prefix);
   if (!status.ok()) {
     return status;
@@ -1818,11 +1786,6 @@ Status PersistentRowTransaction::SetCell(
   auto const timestamp = timestamp_override.value_or(
       std::chrono::microseconds(set_cell.timestamp_micros()));
 
-  std::cout << "Writing to column family: "
-            << column_family->GetRaw()->GetName() << "; row key: " << row_key_
-            << "; column: " << set_cell.column_qualifier()
-            << "; value: " << set_cell.value()
-            << "; timestamp: " << timestamp.count() << std::endl;
   std::string prepared_key =
       KeyCoder::Encode(row_key_, set_cell.column_qualifier(),
                        static_cast<std::uint64_t>(timestamp.count()));
@@ -2312,30 +2275,6 @@ FamiliesToReadModifyWriteResponse(
   }
 
   return resp;
-}
-
-template <typename MESSAGE>
-StatusOr<std::shared_ptr<InMemoryColumnFamily>>
-InMemoryTableOperations::FindColumnFamily(MESSAGE const& message) const {
-  auto column_family_it = column_families_.find(message.family_name());
-  if (column_family_it == column_families_.end()) {
-    return NotFoundError(
-        "No such column family.",
-        GCP_ERROR_INFO().WithMetadata("mutation", message.DebugString()));
-  }
-  return column_family_it->second;
-}
-
-template <typename MESSAGE>
-StatusOr<std::shared_ptr<PersistentColumnFamily>>
-PersistentTableOperations::FindColumnFamily(MESSAGE const& message) const {
-  auto column_family_it = column_families_.find(message.family_name());
-  if (column_family_it == column_families_.end()) {
-    return NotFoundError(
-        "No such column family.",
-        GCP_ERROR_INFO().WithMetadata("mutation", message.DebugString()));
-  }
-  return column_family_it->second;
 }
 
 StatusOr<::google::bigtable::v2::ReadModifyWriteRowResponse>

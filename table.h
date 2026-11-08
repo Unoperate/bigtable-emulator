@@ -15,6 +15,7 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_TABLE_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_TABLE_H
 
+#include "google/cloud/internal/make_status.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/match.h"
@@ -109,6 +110,9 @@ class TableOperations {
       parent_->LockScopeImpl(modify_cfs_);
     }
 
+    ScopedLock(ScopedLock const&) = delete;
+    ScopedLock& operator=(ScopedLock const&) = delete;
+
     ~ScopedLock() { parent_->UnlockScopeImpl(modify_cfs_); }
 
    private:
@@ -123,8 +127,39 @@ class TableOperations {
   virtual void UnlockScopeImpl(bool modify_cfs) const = 0;
 };
 
+template <class CF>
+class TableOperationsBase : public TableOperations {
+ public:
+  typename std::map<std::string, std::shared_ptr<CF>>::iterator begin() {
+    return column_families_.begin();
+  }
+  typename std::map<std::string, std::shared_ptr<CF>>::iterator end() {
+    return column_families_.end();
+  }
+  typename std::map<std::string, std::shared_ptr<CF>>::iterator find(
+      std::string const& column_family) {
+    return column_families_.find(column_family);
+  }
+
+  template <typename MESSAGE>
+  StatusOr<std::shared_ptr<CF>> FindColumnFamily(MESSAGE const& message) const {
+    auto column_family_it = column_families_.find(message.family_name());
+    if (column_family_it == column_families_.end()) {
+      return google::cloud::internal::NotFoundError(
+          "No such column family.",
+          GCP_ERROR_INFO().WithMetadata("column family",
+                                        message.family_name()));
+    }
+    return column_family_it->second;
+  }
+
+ protected:
+  std::map<std::string, std::shared_ptr<CF>> column_families_;
+};
+
+// NOLINTNEXTLINE(misc-multiple-inheritance)
 class InMemoryTableOperations
-    : public TableOperations,
+    : public TableOperationsBase<InMemoryColumnFamily>,
       public std::enable_shared_from_this<InMemoryTableOperations> {
  public:
   static StatusOr<std::shared_ptr<TableOperations>> Create(
@@ -140,8 +175,7 @@ class InMemoryTableOperations
   StatusOr<std::size_t> GetRowCountEstimate() override {
     std::size_t row_count_estimate = 0;
     for (auto const& cf : column_families_) {
-      auto ccf = std::static_pointer_cast<InMemoryColumnFamily>(cf.second);
-      row_count_estimate = std::max(ccf->size(), row_count_estimate);
+      row_count_estimate = std::max(cf.second->size(), row_count_estimate);
     }
 
     return row_count_estimate;
@@ -156,11 +190,10 @@ class InMemoryTableOperations
 
   Status DropRowRange(std::string const& row_key_prefix) override {
     for (auto& cf : column_families_) {
-      auto ccf = std::static_pointer_cast<InMemoryColumnFamily>(cf.second);
-      for (auto row_it = ccf->lower_bound(row_key_prefix);
-           row_it != ccf->end();) {
+      for (auto row_it = cf.second->lower_bound(row_key_prefix);
+           row_it != cf.second->end();) {
         if (absl::StartsWith(row_it->first, row_key_prefix)) {
-          row_it = ccf->erase(row_it);
+          row_it = cf.second->erase(row_it);
         } else {
           break;
         }
@@ -180,36 +213,20 @@ class InMemoryTableOperations
 
   void Cleanup() override { column_families_.clear(); }
 
-  std::shared_ptr<InMemoryTableOperations> get() { return shared_from_this(); }
-
-  template <typename MESSAGE>
-  StatusOr<std::shared_ptr<InMemoryColumnFamily>> FindColumnFamily(
-      MESSAGE const& message) const;
-
-  std::map<std::string, std::shared_ptr<InMemoryColumnFamily>>::iterator
-  begin() {
-    return column_families_.begin();
-  }
-  std::map<std::string, std::shared_ptr<InMemoryColumnFamily>>::iterator end() {
-    return column_families_.end();
-  }
-  std::map<std::string, std::shared_ptr<InMemoryColumnFamily>>::iterator find(
-      std::string const& column_family) {
-    return column_families_.find(column_family);
-  }
-
  protected:
   void LockScopeImpl(bool /*modify_cfs*/) const override { mu_.lock(); }
 
   void UnlockScopeImpl(bool /*modify_cfs*/) const override { mu_.unlock(); }
 
  private:
-  std::map<std::string, std::shared_ptr<InMemoryColumnFamily>> column_families_;
+  std::shared_ptr<InMemoryTableOperations> get() { return shared_from_this(); }
+
   mutable std::mutex mu_;
 };
 
+// NOLINTNEXTLINE(misc-multiple-inheritance)
 class PersistentTableOperations
-    : public TableOperations,
+    : public TableOperationsBase<PersistentColumnFamily>,
       public std::enable_shared_from_this<PersistentTableOperations> {
  public:
   static StatusOr<std::shared_ptr<TableOperations>> CreateNew(
@@ -238,37 +255,11 @@ class PersistentTableOperations
       google::bigtable::admin::v2::Table const& schema) override;
 
   void Cleanup() override {
-    /**
-     * We need to clear these because both column families and db_ hold
-     * a shared ptr to the owning Table. If we didn't do this, the Table's
-     * destructor would never be called, and so we would have a memory leak.
-     */
     column_families_.clear();
     db_.reset();
   }
 
   StatusOr<google::bigtable::admin::v2::Table> LoadSchema() const;
-
-  std::shared_ptr<PersistentTableOperations> get() {
-    return shared_from_this();
-  }
-
-  template <typename MESSAGE>
-  StatusOr<std::shared_ptr<PersistentColumnFamily>> FindColumnFamily(
-      MESSAGE const& message) const;
-
-  std::map<std::string, std::shared_ptr<PersistentColumnFamily>>::iterator
-  begin() {
-    return column_families_.begin();
-  }
-  std::map<std::string, std::shared_ptr<PersistentColumnFamily>>::iterator
-  end() {
-    return column_families_.end();
-  }
-  std::map<std::string, std::shared_ptr<PersistentColumnFamily>>::iterator find(
-      std::string const& column_family) {
-    return column_families_.find(column_family);
-  }
 
   std::unique_ptr<rocksdb::Iterator> GetIterator(
       std::shared_ptr<PersistentColumnFamily> const& cf) const {
@@ -313,6 +304,10 @@ class PersistentTableOperations
   Status ReconcileColumnFamiliesToTarget(
       ::google::bigtable::admin::v2::Table const& target_schema);
 
+  std::shared_ptr<PersistentTableOperations> get() {
+    return shared_from_this();
+  }
+
   std::string table_name_;
   /**
    * To close a rocksdb database, in the simplest case it is enough to delete a
@@ -323,13 +318,11 @@ class PersistentTableOperations
    * synchronization.
    */
   std::shared_ptr<rocksdb::TransactionDB> db_;
-  std::map<std::string, std::shared_ptr<PersistentColumnFamily>>
-      column_families_;
   mutable std::shared_mutex mu_;
 };
 
 /// Objects of this class represent Bigtable tables.
-class Table : public std::enable_shared_from_this<Table> {
+class Table {
  public:
   static StatusOr<std::shared_ptr<Table>> Create(
       google::bigtable::admin::v2::Table schema, bool should_persist,
@@ -337,8 +330,6 @@ class Table : public std::enable_shared_from_this<Table> {
 
   static StatusOr<std::shared_ptr<Table>> Load(
       std::string const& table_name, std::string const& data_root = "/tmp/");
-
-  std::shared_ptr<Table> get() { return shared_from_this(); }
 
   google::bigtable::admin::v2::Table GetSchema() const;
 
@@ -389,6 +380,8 @@ class Table : public std::enable_shared_from_this<Table> {
   ~Table() = default;
 
  private:
+  Table() = default;
+
   friend class RowTransaction;
   friend class InMemoryRowTransaction;
   friend class PersistentRowTransaction;
@@ -398,9 +391,9 @@ class Table : public std::enable_shared_from_this<Table> {
 
   google::bigtable::admin::v2::Table schema_;
 
-  Status Construct(google::bigtable::admin::v2::Table schema,
-                   bool should_persist, std::string const& data_root,
-                   OpenMode mode);
+  static StatusOr<std::shared_ptr<Table>> Open(
+      google::bigtable::admin::v2::Table schema, bool should_persist,
+      std::string const& data_root, OpenMode mode);
 
   bool IsDeleteProtectedNoLock() const;
 
@@ -529,12 +522,6 @@ class PersistentRowTransaction : public RowTransaction {
  private:
   std::unique_ptr<rocksdb::Transaction> txn_;
   std::shared_ptr<PersistentTableOperations> utilities_;
-};
-
-class InMemoryTable : public Table {
- private:
-  InMemoryTable() = default;
-  friend class RowSetIterator;
 };
 
 /**

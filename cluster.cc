@@ -209,7 +209,6 @@ StatusOr<std::vector<btadmin::Table>> Cluster::ListTables(
   std::vector<btadmin::Table> res;
   std::string const prefix = instance_name + "/tables/";
   BootstrapTablesFromDisk(prefix);
-  std::cout << "Listing tables with prefix " << prefix << std::endl;
   for (auto name_and_table_it = table_by_name_copy.lower_bound(prefix);
        name_and_table_it != table_by_name_copy.end() &&
        absl::StartsWith(name_and_table_it->first, prefix);
@@ -276,13 +275,12 @@ Status Cluster::DeleteTable(std::string const& table_name) {
   if (!should_persist_) return Status();
 
   /**
-   * There may be many live shared_ptrs to the Table. So, normally, we would
-   * like to wait for the destructor. However, Table has a vector of column
-   * families, which have a shared_ptr to the owning Table. So, the
-   * MarkForDeletion will delete all column fams. It is safe, as this function
-   * will acquire an exclusive lock to the Table, and so when it exits, each
-   * other request that started processing will just return an error that CF is
-   * non-existent.
+   * DestroyDB needs the RocksDB instance closed. The TableOperations, every
+   * column family, every column family handle and every live cell stream hold
+   * a shared_ptr to the TransactionDB, and in-flight requests may keep the
+   * Table alive, so we can't wait for ~Table. MarkForDeletion takes the
+   * exclusive lock (waiting for running requests) and drops the column
+   * families and the DB.
    */
   doomed->MarkForDeletion();
   doomed.reset();

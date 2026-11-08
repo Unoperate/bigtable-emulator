@@ -269,6 +269,9 @@ class ColumnFamily {
     return value_type_;
   };
 
+  static Status ValidateValueType(
+      google::bigtable::admin::v2::Type const& value_type);
+
   std::function<StatusOr<std::string>(std::string const&, std::string&&)>
       update_cell_ = DefaultUpdateCell;
 
@@ -276,9 +279,7 @@ class ColumnFamily {
   // Support for aggregate and other complex types.
   absl::optional<google::bigtable::admin::v2::Type> value_type_ = absl::nullopt;
 
-  static Status ChooseCellUpdateFunction(
-      google::bigtable::admin::v2::Type value_type,
-      std::shared_ptr<ColumnFamily> const& cf);
+  Status ChooseCellUpdateFunction(google::bigtable::admin::v2::Type value_type);
 
   static StatusOr<std::string> DefaultUpdateCell(
       std::string const& /*existing_value*/, std::string&& new_value) {
