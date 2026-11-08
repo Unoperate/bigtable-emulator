@@ -88,8 +88,9 @@ class FilteredStreamTest : public ::testing::Test {
   std::map<std::string, std::string> RunStream(
       std::shared_ptr<StringRangeSet> const& filter) {
     std::map<std::string, std::string> result_data;
-    auto stream =
-        FilteredPersistentColumnFamilyStream(cf_, cf_name_, db_, filter);
+    auto stream = FilteredPersistentColumnFamilyStream(
+        cf_, cf_name_, db_, filter,
+        std::make_shared<rocksdb::ManagedSnapshot>(db_.get()));
 
     while (stream.HasValue()) {
       auto val = stream.Value();
@@ -105,7 +106,8 @@ class FilteredStreamTest : public ::testing::Test {
 
     auto stream = FilteredPersistentColumnFamilyStream(
         cf_, cf_name_, db_,
-        std::make_shared<StringRangeSet>(StringRangeSet::All()));
+        std::make_shared<StringRangeSet>(StringRangeSet::All()),
+        std::make_shared<rocksdb::ManagedSnapshot>(db_.get()));
 
     for (auto r : filter->disjoint_ranges()) {
       stream.ApplyFilter(InternalFilter(TimestampRange{.range = r}));
@@ -129,7 +131,8 @@ class FilteredStreamTest : public ::testing::Test {
     std::map<std::string, std::string> result_data;
     auto stream = FilteredPersistentColumnFamilyStream(
         cf_, cf_name_, db_,
-        std::make_shared<StringRangeSet>(StringRangeSet::All()));
+        std::make_shared<StringRangeSet>(StringRangeSet::All()),
+        std::make_shared<rocksdb::ManagedSnapshot>(db_.get()));
 
     for (auto const& p : patterns) {
       stream.ApplyFilter(InternalFilter(RowKeyRegex{.regex = p}));

@@ -257,10 +257,6 @@ class ColumnFamily {
   // ConstructAggregateColumnFamily( google::bigtable::admin::v2::Type
   // value_type);
 
-  virtual std::unique_ptr<FilteredColumnFamilyStream>
-  GetFilteredColumnFamilyStream(std::shared_ptr<StringRangeSet const> row_set,
-                                std::string column_family_name) = 0;
-
   virtual bool RowKeyExists(std::string const& row_key) = 0;
 
   absl::optional<google::bigtable::admin::v2::Type> GetValueType() {
@@ -485,7 +481,7 @@ class InMemoryColumnFamily : public ColumnFamily {
 
   std::unique_ptr<FilteredColumnFamilyStream> GetFilteredColumnFamilyStream(
       std::shared_ptr<StringRangeSet const> row_set,
-      std::string column_family_name) override;
+      std::string column_family_name);
 
   bool RowKeyExists(std::string const& row_key) override {
     return this->find(row_key) != this->end();
@@ -522,7 +518,8 @@ class PersistentColumnFamily : public ColumnFamily {
 
   std::unique_ptr<FilteredColumnFamilyStream> GetFilteredColumnFamilyStream(
       std::shared_ptr<StringRangeSet const> row_set,
-      std::string column_family_name) override;
+      std::string column_family_name,
+      std::shared_ptr<rocksdb::ManagedSnapshot> snapshot);
 
   void ResetHandle(std::shared_ptr<rocksdb::ColumnFamilyHandle> h) {
     handle_ = std::move(h);
@@ -688,7 +685,8 @@ class FilteredPersistentColumnFamilyStream : public FilteredColumnFamilyStream {
       std::shared_ptr<rocksdb::ColumnFamilyHandle> handle,
       std::string column_family_name,
       std::shared_ptr<rocksdb::TransactionDB> db,
-      std::shared_ptr<StringRangeSet const> row_set);
+      std::shared_ptr<StringRangeSet const> row_set,
+      std::shared_ptr<rocksdb::ManagedSnapshot> snapshot);
   bool HasValue() const override;
   CellView const& Value() const override;
   bool Next(NextMode mode) override;
@@ -701,6 +699,7 @@ class FilteredPersistentColumnFamilyStream : public FilteredColumnFamilyStream {
 
   std::shared_ptr<rocksdb::ColumnFamilyHandle> handle_;
   std::shared_ptr<rocksdb::TransactionDB> db_;
+  std::shared_ptr<rocksdb::ManagedSnapshot> snapshot_;
 
   mutable std::set<StringRangeSet::Range,
                    StringRangeSet::Range::StartLess>::const_iterator

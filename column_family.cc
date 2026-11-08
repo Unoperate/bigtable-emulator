@@ -383,9 +383,11 @@ PersistentColumnFamily::Create(std::shared_ptr<rocksdb::TransactionDB> db,
 std::unique_ptr<FilteredColumnFamilyStream>
 PersistentColumnFamily::GetFilteredColumnFamilyStream(
     std::shared_ptr<StringRangeSet const> row_set,
-    std::string column_family_name) {
+    std::string column_family_name,
+    std::shared_ptr<rocksdb::ManagedSnapshot> snapshot) {
   return std::make_unique<FilteredPersistentColumnFamilyStream>(
-      handle_, std::move(column_family_name), db_, std::move(row_set));
+      handle_, std::move(column_family_name), db_, std::move(row_set),
+      std::move(snapshot));
 }
 
 FilteredInMemoryColumnFamilyStream::FilteredInMemoryColumnFamilyStream(
@@ -474,11 +476,13 @@ bool FilteredInMemoryColumnFamilyStream::PointToFirstCellAfterRowChange()
 FilteredPersistentColumnFamilyStream::FilteredPersistentColumnFamilyStream(
     std::shared_ptr<rocksdb::ColumnFamilyHandle> handle,
     std::string column_family_name, std::shared_ptr<rocksdb::TransactionDB> db,
-    std::shared_ptr<StringRangeSet const> row_set)
+    std::shared_ptr<StringRangeSet const> row_set,
+    std::shared_ptr<rocksdb::ManagedSnapshot> snapshot)
     : FilteredColumnFamilyStream(std::move(column_family_name),
                                  std::move(row_set)),
       handle_(std::move(handle)),
-      db_(std::move(db)) {}
+      db_(std::move(db)),
+      snapshot_(std::move(snapshot)) {}
 
 bool FilteredPersistentColumnFamilyStream::HasValue() const {
   InitializeIfNeeded();
@@ -634,6 +638,7 @@ void FilteredPersistentColumnFamilyStream::InitializeIfNeeded() const {
   initialized_ = true;
 
   rocksdb::ReadOptions opts;
+  opts.snapshot = snapshot_->snapshot();
   it_.reset(db_->NewIterator(opts, handle_.get()));
 
   auto const& ranges = row_ranges_->disjoint_ranges();
