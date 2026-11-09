@@ -55,9 +55,7 @@ bool MatchesAll(std::string_view value,
 
 StatusOr<ReadModifyWriteCellResult> ColumnRow::ReadModifyWrite(
     std::int64_t inc_value) {
-  std::chrono::microseconds const system_time =
-      std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::system_clock::now().time_since_epoch());
+  auto const system_time = NowTruncatedToMillis();
 
   if (cells_.empty()) {
     std::string value = google::cloud::internal::EncodeBigEndian(inc_value);
@@ -96,9 +94,7 @@ StatusOr<ReadModifyWriteCellResult> ColumnRow::ReadModifyWrite(
 
 ReadModifyWriteCellResult ColumnRow::ReadModifyWrite(
     std::string const& append_value) {
-  std::chrono::microseconds const system_time =
-      std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::system_clock::now().time_since_epoch());
+  auto const system_time = NowTruncatedToMillis();
   if (cells_.empty()) {
     cells_[system_time] = append_value;
 

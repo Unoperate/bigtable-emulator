@@ -39,6 +39,11 @@ namespace cloud {
 namespace bigtable {
 namespace emulator {
 
+inline std::chrono::microseconds NowTruncatedToMillis() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::system_clock::now().time_since_epoch());
+}
+
 struct Cell {
   std::chrono::microseconds timestamp;
   std::string value;

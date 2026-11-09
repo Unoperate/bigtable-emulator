@@ -1262,9 +1262,7 @@ Status Table::DoMutationsWithPossibleRollback(
       }
 
       if (set_cell.timestamp_micros() == -1) {
-        timestamp_override.emplace(
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::system_clock::now().time_since_epoch()));
+        timestamp_override.emplace(NowTruncatedToMillis());
       }
       auto status = row_transaction->SetCell(set_cell, timestamp_override);
       if (!status.ok()) {
@@ -1294,8 +1292,7 @@ Status Table::DoMutationsWithPossibleRollback(
 
       // If no valid timestamp is provided, override with the system time.
       if (timestamp <= std::chrono::microseconds::zero()) {
-        timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch());
+        timestamp = NowTruncatedToMillis();
         timestamp_override.emplace(std::move(timestamp));
       }
 
@@ -2183,9 +2180,7 @@ PersistentRowTransaction::ReadModifyWriteRow(
     cf_it->Seek(column_prefix);
 
     // 3. Main logic
-    std::chrono::microseconds const system_time =
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch());
+    auto const system_time = NowTruncatedToMillis();
     auto const system_micros = static_cast<uint64_t>(system_time.count());
     if (!cf_it->Valid()) {
       std::string value;
