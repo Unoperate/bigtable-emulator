@@ -1967,8 +1967,6 @@ Status PersistentRowTransaction::DeleteFromColumn(
   for (size_t i = 0; i < starts.size(); ++i) {
     cf_it->Seek(starts[i]);
     while (cf_it->Valid()) {
-      std::cout << "Deleting from column; Key: " << cf_it->key().ToString()
-                << '\n';
       if (cf_it->key().ToString() > ends[i]) {
         break;
       }
@@ -2101,8 +2099,6 @@ PersistentRowTransaction::ReadModifyWriteRow(
         "row key not set",
         GCP_ERROR_INFO().WithMetadata("request", request.DebugString()));
   }
-  std::cout << "Processing ReadModifyWriteRow request\n";
-
   // Copying behaviour from the InMemoryRowTransaction.
   // In this case, InMemoryColumnFamily is a perfect storage
   // for the partial results, and it lets us reuse some logic
@@ -2199,12 +2195,8 @@ PersistentRowTransaction::ReadModifyWriteRow(
 
     std::string value;
     if (rule.has_append_value()) {
-      std::cout << "Procesing append rule with append value: "
-                << rule.append_value() << '\n';
       value = prev_value + rule.append_value();
     } else {  // has increment value
-      std::cout << "Procesing increment rule with increment amount: "
-                << rule.increment_amount() << '\n';
       auto maybe_prev_value_int =
           google::cloud::internal::DecodeBigEndian<std::int64_t>(prev_value);
       // TODO(gustaw): this returns OK when the existing value is not a 64-bit
