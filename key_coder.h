@@ -3,20 +3,19 @@
 
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/status_or.h"
+#include "range_set.h"
 #include <cstdint>
-#include <optional>
 #include <string>
 #include <string_view>
 
 /**
- * KeyCoder class is responsible for API used in encoding and decoding keys for
+ * KeyCoder class exposes API used in encoding and decoding keys for
  * the persistent database. The general format of the key is row#col#timestamp,
- * where # is a separator, and the timestamp is 8 bytes: big-endian encoding of
- * the timestamp with its bits reversed, so that newer cells sort first. # is
- * two bytes: "\x00\x01". 0x00 is the "logical" separator. 0x01 is used to
- * distinguish 0x00 added by the encoder from the 0x00 already present in the
- * row or col. For that, any existing 0x00 in the row or col is swapped for
- * "\x00\xFF". Because 0x01 is smaller than 0xFF and any other byte is greater
+ * where # is a separator, and the timestamp is 8 bytes: bitwise-inverted,
+ * big-endian encoding of the timestamp, so that newer cells sort first.
+ * For the separator "#" we use "\x00\x01", and we use "\xFF" to escape
+ * "\x00" that are already present in the row or column.
+ * Because 0x01 is smaller than 0xFF and any other byte is greater
  * than 0x00, bytewise order of the encoded keys matches the order of
  * (row, col) tuples.
  */
@@ -33,35 +32,75 @@ struct DecodeResult {
 
 class KeyCoder {
  public:
+  /**
+   * @param row row key
+   * @param col column key
+   * @param timestamp unix timestamp in milliseconds
+   * @return RocksDB key in the format described in the header.
+   */
   static std::string Encode(std::string_view row, std::string_view col,
                             uint64_t timestamp);
 
+  /**
+   * @param row row key
+   * @return row key with "\x00" escaped as "\x00\xFF" and with the
+   * separator "\x00\x01" appended at the end.
+   */
   static std::string RowPrefix(std::string_view row);
-  static std::string RowKeyPrefix(std::string_view prefix);
+
+  /**
+   * @param prefix row key prefix
+   * @return row key prefix with "\x00" escaped as "\x00\xFF"
+   */
+  static std::string EscapedRow(std::string_view prefix);
+
+  /**
+   * @param row row key
+   * @param col column key
+   * @return row key and column key with "\x00" escaped as "\x00\xFF" and
+   * with the separator "\x00\x01" between them and at the end of the column
+   * key.
+   */
   static std::string ColumnPrefix(std::string_view row, std::string_view col);
 
+  /**
+   * @param row row key
+   * @return returns a key bigger than all keys starting with the row prefix
+   * key. Can be used with rocksdb iterator seek to jump to the next row.
+   */
   static std::string NextRow(std::string_view row);
+
+  /**
+   * @param row row key
+   * @param col column key
+   * @return returns a key bigger than all keys starting with the column prefix
+   * constructed from the row and col keys. Can be used with rocksdb iterator
+   * seek to jump to the next column.
+   */
   static std::string NextColumn(std::string_view row, std::string_view col);
 
-  // Exclusive upper bound of all keys starting with `prefix`; std::nullopt if
-  // unbounded (empty or all-0xFF `prefix`).
-  static std::optional<std::string> PrefixEnd(std::string_view prefix);
-
+  /**
+   * @param full_key RocksDB key in the format described in the header
+   * @return row key, column key and the unix timestamp in millis that were part
+   * of the input key.
+   */
   static StatusOr<DecodeResult> Decode(std::string_view full_key);
 
-  static std::string ClosedRowRangeStart(std::string_view start);
-  static std::string ClosedRowRangeEnd(std::string_view end);
-  static std::string OpenRowRangeStart(std::string_view start);
-  static std::string OpenRowRangeEnd(std::string_view end);
+  /**
+   * @param range string range set
+   * @return row range start encoded by KeyCoder, where the encoding depends on
+   * whether the range is closed or open
+   */
+  static std::string RowRangeStartKey(StringRangeSet::Range const& range);
 
- private:
-  static void AppendEscaped(std::string& dest, std::string_view src);
-
-  static StatusOr<std::string> ConsumeField(std::string_view src, size_t& pos);
-
-  static constexpr char kSeparator{'\x00'};
-  static constexpr char kEndEsc{'\x01'};
-  static constexpr char kExistingEsc{'\xFF'};
+  /**
+   * @param row row key
+   * @param range string range set
+   * @return column range start encoded by KeyCoder, where the encoding depends
+   * on whether the range is closed or open
+   */
+  static std::string ColumnRangeStartKey(std::string_view row,
+                                         StringRangeSet::Range const& range);
 };
 
 }  // namespace emulator

@@ -39,21 +39,6 @@ namespace google {
 namespace cloud {
 namespace bigtable {
 namespace emulator {
-namespace {
-
-std::string RowRangeStartKey(StringRangeSet::Range const& range) {
-  return range.start_open()
-             ? KeyCoder::OpenRowRangeStart(range.start_finite())
-             : KeyCoder::ClosedRowRangeStart(range.start_finite());
-}
-
-std::string ColumnRangeStartKey(std::string_view row,
-                                StringRangeSet::Range const& range) {
-  return range.start_open() ? KeyCoder::NextColumn(row, range.start_finite())
-                            : KeyCoder::ColumnPrefix(row, range.start_finite());
-}
-
-}  // namespace
 
 StatusOr<ReadModifyWriteCellResult> ColumnRow::ReadModifyWrite(
     std::int64_t inc_value) {
@@ -628,12 +613,12 @@ bool FilteredPersistentColumnFamilyStream::JumpToNextValid() {
     if (row_filter_pos_->IsAboveEnd(decoded.row)) {
       ++row_filter_pos_;
       if (row_filter_pos_ == r_ranges.end()) return false;
-      it_->Seek(RowRangeStartKey(*row_filter_pos_));
+      it_->Seek(KeyCoder::RowRangeStartKey(*row_filter_pos_));
       continue;
     }
 
     if (row_filter_pos_->IsBelowStart(decoded.row)) {
-      it_->Seek(RowRangeStartKey(*row_filter_pos_));
+      it_->Seek(KeyCoder::RowRangeStartKey(*row_filter_pos_));
       continue;
     }
 
@@ -659,13 +644,13 @@ bool FilteredPersistentColumnFamilyStream::JumpToNextValid() {
       if (col_filter_pos_ == c_ranges.end()) {
         it_->Seek(KeyCoder::NextRow(decoded.row));
       } else {
-        it_->Seek(ColumnRangeStartKey(decoded.row, *col_filter_pos_));
+        it_->Seek(KeyCoder::ColumnRangeStartKey(decoded.row, *col_filter_pos_));
       }
       continue;
     }
 
     if (col_filter_pos_->IsBelowStart(decoded.col)) {
-      it_->Seek(ColumnRangeStartKey(decoded.row, *col_filter_pos_));
+      it_->Seek(KeyCoder::ColumnRangeStartKey(decoded.row, *col_filter_pos_));
       continue;
     }
 
@@ -738,7 +723,7 @@ void FilteredPersistentColumnFamilyStream::InitializeIfNeeded() const {
     return;
   }
 
-  it_->Seek(RowRangeStartKey(*row_filter_pos_));
+  it_->Seek(KeyCoder::RowRangeStartKey(*row_filter_pos_));
   const_cast<FilteredPersistentColumnFamilyStream*>(this)->JumpToNextValid();
 }
 
