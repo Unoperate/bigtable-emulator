@@ -1133,16 +1133,16 @@ StatusOr<std::shared_ptr<Table>> Table::Open(
   }
 
   if (!maybe_utilities.ok()) return maybe_utilities.status();
-  utilities_ = maybe_utilities.value();
+  res->utilities_ = maybe_utilities.value();
   // On Table::Load, PrepareSchema ran on a placeholder; OpenExisting then
   // might have replaced schema_ with the persisted schema which was not
   // validated.
-  if (schema_.granularity() != btadmin::Table::MILLIS) {
+  if (res->schema_.granularity() != btadmin::Table::MILLIS) {
     return InvalidArgumentError(
         "Unsupported timestamp granularity.",
-        GCP_ERROR_INFO().WithMetadata("schema", schema_.DebugString()));
+        GCP_ERROR_INFO().WithMetadata("schema", res->schema_.DebugString()));
   }
-  return Status();
+  return res;
 }
 
 StatusOr<btadmin::Table> Table::ModifyColumnFamilies(

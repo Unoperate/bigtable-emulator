@@ -238,8 +238,8 @@ absl::optional<Cell> ColumnFamilyRow::DeleteTimeStamp(
   return ret;
 }
 
-Status ColumnFamily::ValidateValueType(
-    google::bigtable::admin::v2::Type const& value_type) {
+Status ColumnFamily::ChooseCellUpdateFunction(
+    google::bigtable::admin::v2::Type value_type) {
   if (!value_type.has_aggregate_type()) {
     return InvalidArgumentError(
         "no aggregate type set in the supplied value_type",
@@ -248,25 +248,6 @@ Status ColumnFamily::ValidateValueType(
   }
   auto const& aggregate_type = value_type.aggregate_type();
   switch (aggregate_type.aggregator_case()) {
-    case google::bigtable::admin::v2::Type::Aggregate::kSum:
-    case google::bigtable::admin::v2::Type::Aggregate::kMin:
-    case google::bigtable::admin::v2::Type::Aggregate::kMax:
-      return Status();
-    default:
-      return InvalidArgumentError(
-          "unsupported aggregation type",
-          GCP_ERROR_INFO().WithMetadata(
-              "aggregation case",
-              absl::StrFormat("%d", aggregate_type.aggregator_case())));
-  }
-}
-
-Status ColumnFamily::ChooseCellUpdateFunction(
-    google::bigtable::admin::v2::Type value_type) {
-  auto status = ValidateValueType(value_type);
-  if (!status.ok()) return status;
-
-  switch (value_type.aggregate_type().aggregator_case()) {
     case google::bigtable::admin::v2::Type::Aggregate::kSum:
       update_cell_ = SumUpdateCellBEInt64;
       break;
@@ -277,7 +258,11 @@ Status ColumnFamily::ChooseCellUpdateFunction(
       update_cell_ = MaxUpdateCellBEInt64;
       break;
     default:
-      break;
+      return InvalidArgumentError(
+          "unsupported aggregation type",
+          GCP_ERROR_INFO().WithMetadata(
+              "aggregation case",
+              absl::StrFormat("%d", aggregate_type.aggregator_case())));
   }
   value_type_ = std::move(value_type);
   return Status();

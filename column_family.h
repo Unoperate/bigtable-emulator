@@ -269,9 +269,6 @@ class ColumnFamily {
     return value_type_;
   };
 
-  static Status ValidateValueType(
-      google::bigtable::admin::v2::Type const& value_type);
-
   std::function<StatusOr<std::string>(std::string const&, std::string&&)>
       update_cell_ = DefaultUpdateCell;
 
