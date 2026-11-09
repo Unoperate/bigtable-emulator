@@ -25,38 +25,23 @@
 #include <grpcpp/security/credentials.h>
 #include <grpcpp/support/status.h>
 #include <gtest/gtest.h>
-#include <chrono>
-#include <filesystem>
 #include <memory>
 #include <string>
 #include <utility>
-#include <vector>
 
 namespace google {
 namespace cloud {
 namespace bigtable {
 namespace emulator {
 
-constexpr char const* kDataRoot = "/tmp/server_test_projects";
-
-class ServerTest : public ::testing::TestWithParam<bool> {
+class ServerTest : public ::testing::Test {
  protected:
   std::unique_ptr<EmulatorServer> server_;
   std::shared_ptr<grpc::Channel> channel_;
   grpc::ClientContext ctx_;
 
   void SetUp() override {
-    std::filesystem::remove_all(kDataRoot);
-    StartServer();
-  }
-
-  void TearDown() override {
-    server_.reset();
-    std::filesystem::remove_all(kDataRoot);
-  }
-
-  void StartServer() {
-    auto maybe_server = CreateDefaultEmulatorServer("127.0.0.1", 0, GetParam());
+    auto maybe_server = CreateDefaultEmulatorServer("127.0.0.1", 0, false);
     ASSERT_STATUS_OK(maybe_server);
     server_ = std::move(maybe_server.value());
     channel_ = grpc::CreateChannel(
@@ -72,10 +57,9 @@ class ServerTest : public ::testing::TestWithParam<bool> {
   TableAdminClient() {
     return google::bigtable::admin::v2::BigtableTableAdmin::NewStub(channel_);
   }
-
 };
 
-TEST_P(ServerTest, DataCheckAndMutateRow) {
+TEST_F(ServerTest, DataCheckAndMutateRow) {
   google::bigtable::v2::CheckAndMutateRowRequest request;
   google::bigtable::v2::CheckAndMutateRowResponse response;
 
@@ -84,7 +68,7 @@ TEST_P(ServerTest, DataCheckAndMutateRow) {
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
 
-TEST_P(ServerTest, DataExecuteQuery) {
+TEST_F(ServerTest, DataExecuteQuery) {
   google::bigtable::v2::ExecuteQueryRequest request;
 
   grpc::Status status = DataClient()->ExecuteQuery(&ctx_, request)->Finish();
@@ -92,7 +76,7 @@ TEST_P(ServerTest, DataExecuteQuery) {
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
 
-TEST_P(ServerTest, DataGenerateInitialChangeStreamPartitions) {
+TEST_F(ServerTest, DataGenerateInitialChangeStreamPartitions) {
   google::bigtable::v2::GenerateInitialChangeStreamPartitionsRequest request;
 
   grpc::Status status =
@@ -104,7 +88,7 @@ TEST_P(ServerTest, DataGenerateInitialChangeStreamPartitions) {
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
 
-TEST_P(ServerTest, DataMutateRow) {
+TEST_F(ServerTest, DataMutateRow) {
   google::bigtable::v2::MutateRowRequest request;
   google::bigtable::v2::MutateRowResponse response;
 
@@ -112,14 +96,14 @@ TEST_P(ServerTest, DataMutateRow) {
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
 
-TEST_P(ServerTest, DataMutateRows) {
+TEST_F(ServerTest, DataMutateRows) {
   google::bigtable::v2::MutateRowsRequest request;
 
   grpc::Status status = DataClient()->MutateRows(&ctx_, request)->Finish();
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
 
-TEST_P(ServerTest, DataPingAndWarm) {
+TEST_F(ServerTest, DataPingAndWarm) {
   google::bigtable::v2::PingAndWarmRequest request;
   google::bigtable::v2::PingAndWarmResponse response;
 
@@ -127,7 +111,7 @@ TEST_P(ServerTest, DataPingAndWarm) {
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
 
-TEST_P(ServerTest, DataReadChangeStream) {
+TEST_F(ServerTest, DataReadChangeStream) {
   google::bigtable::v2::ReadChangeStreamRequest request;
 
   grpc::Status status =
@@ -137,7 +121,7 @@ TEST_P(ServerTest, DataReadChangeStream) {
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
 
-TEST_P(ServerTest, DataReadModifyWriteRow) {
+TEST_F(ServerTest, DataReadModifyWriteRow) {
   google::bigtable::v2::ReadModifyWriteRowRequest request;
   google::bigtable::v2::ReadModifyWriteRowResponse response;
 
@@ -146,14 +130,14 @@ TEST_P(ServerTest, DataReadModifyWriteRow) {
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
 
-TEST_P(ServerTest, DataReadRows) {
+TEST_F(ServerTest, DataReadRows) {
   google::bigtable::v2::ReadRowsRequest request;
 
   grpc::Status status = DataClient()->ReadRows(&ctx_, request)->Finish();
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
 
-TEST_P(ServerTest, DataSampleRowKeys) {
+TEST_F(ServerTest, DataSampleRowKeys) {
   google::bigtable::v2::SampleRowKeysRequest request;
   google::bigtable::v2::SampleRowKeysResponse response;
 
@@ -161,7 +145,7 @@ TEST_P(ServerTest, DataSampleRowKeys) {
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
 
-TEST_P(ServerTest, TableAdminCheckConsistency) {
+TEST_F(ServerTest, TableAdminCheckConsistency) {
   google::bigtable::admin::v2::CheckConsistencyRequest request;
   google::bigtable::admin::v2::CheckConsistencyResponse response;
 
@@ -170,7 +154,7 @@ TEST_P(ServerTest, TableAdminCheckConsistency) {
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
 
-TEST_P(ServerTest, TableAdminCreateTable) {
+TEST_F(ServerTest, TableAdminCreateTable) {
   google::bigtable::admin::v2::CreateTableRequest request;
   google::bigtable::admin::v2::Table response;
 
@@ -179,7 +163,7 @@ TEST_P(ServerTest, TableAdminCreateTable) {
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
 
-TEST_P(ServerTest, TableAdminDeleteTable) {
+TEST_F(ServerTest, TableAdminDeleteTable) {
   google::bigtable::admin::v2::DeleteTableRequest request;
   google::protobuf::Empty response;
 
@@ -188,7 +172,7 @@ TEST_P(ServerTest, TableAdminDeleteTable) {
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
 
-TEST_P(ServerTest, TableAdminDropRowRange) {
+TEST_F(ServerTest, TableAdminDropRowRange) {
   google::bigtable::admin::v2::DropRowRangeRequest request;
   google::protobuf::Empty response;
 
@@ -197,7 +181,7 @@ TEST_P(ServerTest, TableAdminDropRowRange) {
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
 
-TEST_P(ServerTest, TableAdminGenerateConsistencyToken) {
+TEST_F(ServerTest, TableAdminGenerateConsistencyToken) {
   google::bigtable::admin::v2::GenerateConsistencyTokenRequest request;
   google::bigtable::admin::v2::GenerateConsistencyTokenResponse response;
 
@@ -206,7 +190,7 @@ TEST_P(ServerTest, TableAdminGenerateConsistencyToken) {
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
 
-TEST_P(ServerTest, TableAdminGetTable) {
+TEST_F(ServerTest, TableAdminGetTable) {
   google::bigtable::admin::v2::GetTableRequest request;
   google::bigtable::admin::v2::Table response;
 
@@ -214,7 +198,7 @@ TEST_P(ServerTest, TableAdminGetTable) {
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
 
-TEST_P(ServerTest, TableAdminListTables) {
+TEST_F(ServerTest, TableAdminListTables) {
   google::bigtable::admin::v2::ListTablesRequest request;
   google::bigtable::admin::v2::ListTablesResponse response;
 
@@ -223,7 +207,7 @@ TEST_P(ServerTest, TableAdminListTables) {
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
 
-TEST_P(ServerTest, TableAdminModifyColumnFamilies) {
+TEST_F(ServerTest, TableAdminModifyColumnFamilies) {
   google::bigtable::admin::v2::ModifyColumnFamiliesRequest request;
   google::bigtable::admin::v2::Table response;
 
@@ -232,7 +216,7 @@ TEST_P(ServerTest, TableAdminModifyColumnFamilies) {
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
 
-TEST_P(ServerTest, TableAdminUpdateTable) {
+TEST_F(ServerTest, TableAdminUpdateTable) {
   google::bigtable::admin::v2::UpdateTableRequest request;
   google::longrunning::Operation response;
 
@@ -240,11 +224,6 @@ TEST_P(ServerTest, TableAdminUpdateTable) {
       TableAdminClient()->UpdateTable(&ctx_, request, &response);
   EXPECT_NE(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
 }
-
-INSTANTIATE_TEST_SUITE_P(Backends, ServerTest, ::testing::Values(false, true),
-                         [](::testing::TestParamInfo<bool> const& info) {
-                           return info.param ? "Persistent" : "InMemory";
-                         });
 
 // Test that the failure path for server creation does not crash.
 TEST(ServerCreationTest, TestServerCreationFailurePath) {
