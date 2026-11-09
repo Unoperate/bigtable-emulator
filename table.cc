@@ -1140,6 +1140,14 @@ Status Table::Construct(google::bigtable::admin::v2::Table schema,
 
   if (!maybe_utilities.ok()) return maybe_utilities.status();
   utilities_ = maybe_utilities.value();
+  // On Table::Load, PrepareSchema ran on a placeholder; OpenExisting then
+  // might have replaced schema_ with the persisted schema which was not
+  // validated.
+  if (schema_.granularity() != btadmin::Table::MILLIS) {
+    return InvalidArgumentError(
+        "Unsupported timestamp granularity.",
+        GCP_ERROR_INFO().WithMetadata("schema", schema_.DebugString()));
+  }
   return Status();
 }
 
@@ -1245,8 +1253,7 @@ Status Table::DoMutationsWithPossibleRollback(
             GCP_ERROR_INFO().WithMetadata("mutation", mutation.DebugString()));
       }
 
-      if (schema_.granularity() == btadmin::Table::MILLIS &&
-          set_cell.timestamp_micros() != -1 &&
+      if (set_cell.timestamp_micros() != -1 &&
           set_cell.timestamp_micros() % 1000 != 0) {
         return InvalidArgumentError(
             "Timestamp micros must be a multiple of 1000 (millisecond "
@@ -1273,7 +1280,7 @@ Status Table::DoMutationsWithPossibleRollback(
 
       if (add_to_cell.has_timestamp() &&
           add_to_cell.timestamp().has_raw_timestamp_micros()) {
-        if (schema_.granularity() == btadmin::Table::MILLIS &&
+        if (add_to_cell.timestamp().raw_timestamp_micros() > 0 &&
             add_to_cell.timestamp().raw_timestamp_micros() % 1000 != 0) {
           return InvalidArgumentError(
               "Timestamp micros must be a multiple of 1000 (millisecond "
@@ -1302,6 +1309,14 @@ Status Table::DoMutationsWithPossibleRollback(
           GCP_ERROR_INFO().WithMetadata("mutation", mutation.DebugString()));
     } else if (mutation.has_delete_from_column()) {
       auto const& delete_from_column = mutation.delete_from_column();
+      auto const& time_range = delete_from_column.time_range();
+      if (time_range.start_timestamp_micros() % 1000 != 0 ||
+          time_range.end_timestamp_micros() % 1000 != 0) {
+        return InvalidArgumentError(
+            "Timestamp micros must be a multiple of 1000 (millisecond "
+            "granularity).",
+            GCP_ERROR_INFO().WithMetadata("mutation", mutation.DebugString()));
+      }
       auto status = row_transaction->DeleteFromColumn(delete_from_column);
       if (!status.ok()) {
         return status;
@@ -1610,8 +1625,8 @@ Status InMemoryRowTransaction::AddToCell(
 
   auto value = google::cloud::internal::EncodeBigEndian(int64_input);
 
-  auto const timestamp = timestamp_override.value_or(
-      std::chrono::microseconds(add_to_cell.timestamp().raw_timestamp_micros()));
+  auto const timestamp = timestamp_override.value_or(std::chrono::microseconds(
+      add_to_cell.timestamp().raw_timestamp_micros()));
 
   auto column_qualifier = add_to_cell.column_qualifier().raw_value();
   auto maybe_old_value =
@@ -1847,8 +1862,8 @@ Status PersistentRowTransaction::AddToCell(
 
   auto value = google::cloud::internal::EncodeBigEndian(int64_input);
 
-  auto const timestamp = timestamp_override.value_or(
-      std::chrono::microseconds(add_to_cell.timestamp().raw_timestamp_micros()));
+  auto const timestamp = timestamp_override.value_or(std::chrono::microseconds(
+      add_to_cell.timestamp().raw_timestamp_micros()));
 
   rocksdb::ColumnFamilyHandle* raw_cf = cf->GetRaw();
 
