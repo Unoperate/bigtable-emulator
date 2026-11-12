@@ -34,7 +34,6 @@
 #include <cstddef>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <stack>
 #include <string>
 
@@ -112,15 +111,10 @@ class InMemoryTableOperations
 
   void Cleanup() override { column_families_.clear(); }
 
- protected:
-  void LockScopeImpl(bool /*modify_cfs*/) const override { mu_.lock(); }
-
-  void UnlockScopeImpl(bool /*modify_cfs*/) const override { mu_.unlock(); }
+  bool AllowsConcurrentDataOperations() const override { return false; }
 
  private:
   std::shared_ptr<InMemoryTableOperations> get() { return shared_from_this(); }
-
-  mutable std::mutex mu_;
 };
 
 class InMemoryRowTransaction : public RowTransaction {

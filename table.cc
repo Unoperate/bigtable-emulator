@@ -80,6 +80,35 @@ StatusOr<StringRangeSet> CreateStringRangeSet(
   }
   return res;
 }
+
+/// Holds `mu` for a data operation: shared if the backend allows concurrent
+/// data operations, exclusive otherwise.
+class DataLock {
+ public:
+  DataLock(absl::Mutex& mu, TableOperations const& operations)
+      : mu_(mu), shared_(operations.AllowsConcurrentDataOperations()) {
+    if (shared_) {
+      mu_.ReaderLock();
+    } else {
+      mu_.Lock();
+    }
+  }
+
+  DataLock(DataLock const&) = delete;
+  DataLock& operator=(DataLock const&) = delete;
+
+  ~DataLock() {
+    if (shared_) {
+      mu_.ReaderUnlock();
+    } else {
+      mu_.Unlock();
+    }
+  }
+
+ private:
+  absl::Mutex& mu_;
+  bool shared_;
+};
 }  // anonymous namespace
 
 StatusOr<std::shared_ptr<Table>> Table::Create(
@@ -90,8 +119,21 @@ StatusOr<std::shared_ptr<Table>> Table::Create(
 }
 
 google::bigtable::admin::v2::Table Table::GetSchema() const {
-  auto lock_scope = utilities_->LockScope(false);
+  absl::ReaderMutexLock lock(&mu_);
   return schema_;
+}
+
+void Table::MarkForDeletion() {
+  absl::WriterMutexLock lock(&mu_);
+  utilities_->Cleanup();
+}
+
+Status Table::DoMutationsWithPossibleRollbackLocked(
+    std::string const& row_key,
+    google::protobuf::RepeatedPtrField<google::bigtable::v2::Mutation> const&
+        mutations) {
+  DataLock lock(mu_, *utilities_);
+  return DoMutationsWithPossibleRollback(row_key, mutations);
 }
 
 Status Table::PrepareSchema() {
@@ -147,7 +189,7 @@ Status Table::SampleRowKeys(
    * so for simplicity let's just acquire the exclusive lock (on the
    * assumption that SampleRowKeys won't be invoked often).
    */
-  auto lock_scope = utilities_->LockScope(true);
+  absl::WriterMutexLock lock(&mu_);
 
   // First, stream all rows and cells and compute the offsets.
   auto all_rows_set = std::make_shared<StringRangeSet>(StringRangeSet::All());
@@ -299,7 +341,7 @@ StatusOr<std::shared_ptr<Table>> Table::Open(
 
 StatusOr<btadmin::Table> Table::ModifyColumnFamilies(
     btadmin::ModifyColumnFamiliesRequest const& request) {
-  auto lock_scope = utilities_->LockScope(true);
+  absl::WriterMutexLock lock(&mu_);
 
   auto maybe_new_schema = utilities_->ModifyColumnFamilies(request, schema_);
   if (!maybe_new_schema) {
@@ -335,7 +377,7 @@ Status Table::Update(google::bigtable::admin::v2::Table const& new_schema,
         GCP_ERROR_INFO().WithMetadata("mask", disallowed_mask.DebugString()));
   }
 
-  auto lock_scope = utilities_->LockScope(true);
+  absl::WriterMutexLock lock(&mu_);
   FieldMaskUtil::MergeMessageTo(new_schema, to_update,
                                 FieldMaskUtil::MergeOptions(), &schema_);
   auto s = utilities_->PersistSchema(schema_);
@@ -345,7 +387,7 @@ Status Table::Update(google::bigtable::admin::v2::Table const& new_schema,
 }
 
 Status Table::MutateRow(google::bigtable::v2::MutateRowRequest const& request) {
-  auto lock_scope = utilities_->LockScope(false);
+  DataLock lock(mu_, *utilities_);
 
   return DoMutationsWithPossibleRollback(request.row_key(),
                                          request.mutations());
@@ -477,7 +519,7 @@ Status Table::DoMutationsWithPossibleRollback(
 StatusOr<google::bigtable::v2::CheckAndMutateRowResponse>
 Table::CheckAndMutateRow(
     google::bigtable::v2::CheckAndMutateRowRequest const& request) {
-  auto lock_scope = utilities_->LockScope(false);
+  DataLock lock(mu_, *utilities_);
 
   auto const& row_key = request.row_key();
 
@@ -562,7 +604,7 @@ Status Table::ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
   } else {
     row_set = std::make_shared<StringRangeSet>(StringRangeSet::All());
   }
-  auto lock_scope = utilities_->LockScope(false);
+  DataLock lock(mu_, *utilities_);
   StatusOr<CellStream> maybe_stream;
   if (request.has_filter()) {
     maybe_stream = utilities_->CreateCellStream(row_set, request.filter());
@@ -602,18 +644,13 @@ Status Table::ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
 }
 
 bool Table::IsDeleteProtected() const {
-  auto lock_scope = utilities_->LockScope(false);
-  return IsDeleteProtectedNoLock();
-}
-
-bool Table::IsDeleteProtectedNoLock() const {
-  auto lock_scope = utilities_->LockScope(false);
+  absl::ReaderMutexLock lock(&mu_);
   return schema_.deletion_protection();
 }
 
 Status Table::DropRowRange(
     ::google::bigtable::admin::v2::DropRowRangeRequest const& request) {
-  auto lock_scope = utilities_->LockScope(false);
+  absl::WriterMutexLock lock(&mu_);
 
   if (!request.has_row_key_prefix() &&
       !request.has_delete_all_data_from_table()) {
@@ -663,7 +700,7 @@ Table::ReadModifyWriteRow(
             "row_key size", absl::StrFormat("%zu", request.row_key().size())));
   }
 
-  auto lock_scope = utilities_->LockScope(false);
+  DataLock lock(mu_, *utilities_);
 
   std::unique_ptr<RowTransaction> row_transaction =
       utilities_->NewRowTransaction(request.row_key());

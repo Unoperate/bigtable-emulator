@@ -32,7 +32,6 @@
 #include <chrono>
 #include <cstddef>
 #include <memory>
-#include <shared_mutex>
 #include <string>
 
 namespace google {
@@ -85,38 +84,9 @@ class PersistentTableOperations
         db_->NewIterator(rocksdb::ReadOptions(), cf->GetRaw()));
   }
 
+  bool AllowsConcurrentDataOperations() const override { return true; }
+
   friend PersistentRowTransaction;
-
- protected:
-  /**
-   * Persistent table gets the shared lock when it doesn't modify schema,
-   * and exclusive otherwise.
-   *
-   * @param modify_cfs
-   * Controls whether to get exclusive or shared lock
-   */
-  void LockScopeImpl(bool modify_cfs) const override {
-    if (modify_cfs) {
-      mu_.lock();
-    } else {
-      mu_.lock_shared();
-    }
-  }
-
-  /**
-   * Persistent table gets the shared lock when it doesn't modify schema,
-   * and exclusive otherwise.
-   *
-   * @param modify_cfs
-   * Controls whether to get exclusive or shared lock
-   */
-  void UnlockScopeImpl(bool modify_cfs) const override {
-    if (modify_cfs) {
-      mu_.unlock();
-    } else {
-      mu_.unlock_shared();
-    }
-  }
 
  private:
   Status ReconcileColumnFamiliesToTarget(
@@ -136,7 +106,6 @@ class PersistentTableOperations
    * synchronization.
    */
   std::shared_ptr<rocksdb::TransactionDB> db_;
-  mutable std::shared_mutex mu_;
 };
 
 class PersistentRowTransaction : public RowTransaction {

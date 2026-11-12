@@ -78,33 +78,9 @@ class TableOperations {
 
   virtual Status PersistSchema(google::bigtable::admin::v2::Table const&) = 0;
 
-  /**
-   * Table object would like to use locking, but depending on the type
-   * (InMemory, Persistent), it would like to lock a different lock (mutex, or
-   * shared). ScopedLock abstract this.
-   */
-  class ScopedLock {
-   public:
-    explicit ScopedLock(TableOperations* parent, bool modify_cfs)
-        : parent_(parent), modify_cfs_(modify_cfs) {
-      parent_->LockScopeImpl(modify_cfs_);
-    }
-
-    ScopedLock(ScopedLock const&) = delete;
-    ScopedLock& operator=(ScopedLock const&) = delete;
-
-    ~ScopedLock() { parent_->UnlockScopeImpl(modify_cfs_); }
-
-   private:
-    TableOperations* parent_;
-    bool modify_cfs_;
-  };
-
-  ScopedLock LockScope(bool modify_cfs) { return ScopedLock(this, modify_cfs); }
-
- protected:
-  virtual void LockScopeImpl(bool modify_cfs) const = 0;
-  virtual void UnlockScopeImpl(bool modify_cfs) const = 0;
+  /// false → Table takes its lock exclusively for data operations too
+  /// (in-memory).
+  virtual bool AllowsConcurrentDataOperations() const = 0;
 };
 
 template <class CF>

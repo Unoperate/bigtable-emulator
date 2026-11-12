@@ -17,6 +17,7 @@
 
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
+#include "absl/synchronization/mutex.h"
 #include "backend/table_operations.h"
 #include "row_streamer.h"
 #include <google/bigtable/admin/v2/bigtable_table_admin.pb.h>
@@ -64,10 +65,7 @@ class Table {
   Status DoMutationsWithPossibleRollbackLocked(
       std::string const& row_key,
       google::protobuf::RepeatedPtrField<google::bigtable::v2::Mutation> const&
-          mutations) {
-    auto lock_scope = utilities_->LockScope(false);
-    return DoMutationsWithPossibleRollback(row_key, mutations);
-  }
+          mutations);
 
   Status ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
                   RowStreamer& row_streamer) const;
@@ -84,10 +82,7 @@ class Table {
   Status DropRowRange(
       ::google::bigtable::admin::v2::DropRowRangeRequest const& request);
 
-  void MarkForDeletion() {
-    auto scoped_lock = utilities_->LockScope(true);
-    utilities_->Cleanup();
-  }
+  void MarkForDeletion();
 
   // For testing only
   std::shared_ptr<TableOperations> GetUtilities() { return utilities_; }
@@ -110,13 +105,15 @@ class Table {
       google::bigtable::admin::v2::Table schema, bool should_persist,
       std::string const& data_root, OpenMode mode);
 
-  bool IsDeleteProtectedNoLock() const;
-
   Status DoMutationsWithPossibleRollback(
       std::string const& row_key,
       google::protobuf::RepeatedPtrField<google::bigtable::v2::Mutation> const&
           mutations);
 
+  /// Writer-preferring. Data operations take it shared if
+  /// `utilities_->AllowsConcurrentDataOperations()`, exclusive otherwise;
+  /// admin operations always take it exclusive.
+  mutable absl::Mutex mu_;
   std::shared_ptr<TableOperations> utilities_;
 };
 
