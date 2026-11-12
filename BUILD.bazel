@@ -24,6 +24,7 @@ cc_library(
     hdrs = bigtable_emulator_common_hdrs,
     deps = [
         "@com_google_absl//absl/synchronization",
+        "@com_google_absl//absl/time",
         "@google_cloud_cpp//google/cloud/bigtable:google_cloud_cpp_bigtable",
         "@rocksdb",
     ],

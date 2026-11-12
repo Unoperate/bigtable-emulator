@@ -125,7 +125,7 @@ google::bigtable::admin::v2::Table Table::GetSchema() const {
 
 void Table::MarkForDeletion() {
   absl::WriterMutexLock lock(&mu_);
-  utilities_->Cleanup();
+  utilities_->Close();
 }
 
 Status Table::DoMutationsWithPossibleRollbackLocked(
@@ -278,7 +278,7 @@ Status Table::Update(google::bigtable::admin::v2::Table const& new_schema,
   absl::WriterMutexLock lock(&mu_);
   FieldMaskUtil::MergeMessageTo(new_schema, to_update,
                                 FieldMaskUtil::MergeOptions(), &schema_);
-  auto s = utilities_->PersistSchema(schema_);
+  auto s = utilities_->UpdateTable(schema_);
   if (!s.ok()) return s;
 
   return Status();

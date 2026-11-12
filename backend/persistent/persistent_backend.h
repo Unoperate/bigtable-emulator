@@ -61,6 +61,8 @@ class PersistentTableOperations
 
   StatusOr<std::vector<RowKeySample>> SampleRowKeys() override;
 
+  void RunPeriodicMaintenance() override {}
+
   Status RemoveAllDataFromColumnFamilies() override;
 
   Status DropRowRange(std::string const& row_key_prefix) override;
@@ -69,12 +71,23 @@ class PersistentTableOperations
       google::bigtable::admin::v2::ModifyColumnFamiliesRequest const& request,
       google::bigtable::admin::v2::Table schema) override;
 
-  Status PersistSchema(
-      google::bigtable::admin::v2::Table const& schema) override;
+  Status UpdateTable(
+      google::bigtable::admin::v2::Table const& new_schema) override {
+    return PersistSchema(new_schema);
+  }
 
-  void Cleanup() override {
+  Status CommitDeletion() override { return Status(); }
+
+  absl::optional<absl::Duration> MaintenanceInterval() const override {
+    return absl::nullopt;
+  }
+
+  Status BackgroundError() const override { return Status(); }
+
+  Status Close() override {
     column_families_.clear();
     db_.reset();
+    return Status();
   }
 
   StatusOr<google::bigtable::admin::v2::Table> LoadSchema() const;
@@ -90,6 +103,8 @@ class PersistentTableOperations
   friend PersistentRowTransaction;
 
  private:
+  Status PersistSchema(google::bigtable::admin::v2::Table const& schema);
+
   StatusOr<std::size_t> GetRowCountEstimate() const;
 
   Status ReconcileColumnFamiliesToTarget(

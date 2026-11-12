@@ -72,6 +72,8 @@ class InMemoryTableOperations
 
   StatusOr<std::vector<RowKeySample>> SampleRowKeys() override;
 
+  void RunPeriodicMaintenance() override {}
+
   Status RemoveAllDataFromColumnFamilies() override {
     for (auto& column_family : column_families_) {
       column_family.second->RemoveAllDataFromColumnFamily();
@@ -97,14 +99,23 @@ class InMemoryTableOperations
       google::bigtable::admin::v2::ModifyColumnFamiliesRequest const& request,
       google::bigtable::admin::v2::Table schema) override;
 
-  Status PersistSchema(
-      google::bigtable::admin::v2::Table const& /*schema*/) override {
+  /// The schema lives in Table.
+  Status UpdateTable(
+      google::bigtable::admin::v2::Table const& /*new_schema*/) override {
     return Status();
   }
 
-  void Cleanup() override { column_families_.clear(); }
+  Status CommitDeletion() override { return Status(); }
 
   bool AllowsConcurrentDataOperations() const override { return false; }
+
+  absl::optional<absl::Duration> MaintenanceInterval() const override {
+    return absl::nullopt;
+  }
+
+  Status BackgroundError() const override { return Status(); }
+
+  Status Close() override { return Status(); }
 
  private:
   StatusOr<std::size_t> GetRowCountEstimate() const {

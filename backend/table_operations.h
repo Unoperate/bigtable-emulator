@@ -18,6 +18,7 @@
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
+#include "absl/time/time.h"
 #include "absl/types/optional.h"
 #include "backend/in_memory/in_memory_column_family.h"
 #include "column_family.h"
@@ -122,33 +123,61 @@ class DataOperations {
   /// Ends with the empty key.
   virtual StatusOr<std::vector<RowKeySample>> SampleRowKeys() = 0;
 
+  /// Called every MaintenanceInterval(). Neither backend has an interval yet,
+  /// so this is never called.
+  virtual void RunPeriodicMaintenance() = 0;
+
  protected:
   ~DataOperations() = default;
 };
 
-/**
- * This class encapsulates implementation-specific details of a table,
- * such as creating cell streams, locking etc.
- */
-class TableOperations : public DataOperations {
+/// Reached only under Table's exclusive lock: no data operation, transaction
+/// or stream is alive while these run.
+class AdminOperations {
  public:
-  virtual ~TableOperations() = default;
-
-  virtual Status RemoveAllDataFromColumnFamilies() = 0;
-
-  virtual Status DropRowRange(std::string const& row_key_prefix) = 0;
-
+  /// Validates the request against `schema`, applies it and commits; returns
+  /// the new schema.
   virtual StatusOr<google::bigtable::admin::v2::Table> ModifyColumnFamilies(
       google::bigtable::admin::v2::ModifyColumnFamiliesRequest const& request,
       google::bigtable::admin::v2::Table schema) = 0;
 
-  virtual void Cleanup() = 0;
+  /// UpdateTable: fields with no effect on data. In-memory: no-op (the schema
+  /// lives in Table). Persistent: stores the schema.
+  virtual Status UpdateTable(
+      google::bigtable::admin::v2::Table const& new_schema) = 0;
 
-  virtual Status PersistSchema(google::bigtable::admin::v2::Table const&) = 0;
+  virtual Status DropRowRange(std::string const& row_key_prefix) = 0;
+
+  /// delete_all_data_from_table.
+  virtual Status RemoveAllDataFromColumnFamilies() = 0;
+
+  /// DeleteTable's commit point. No-op in both backends for now.
+  virtual Status CommitDeletion() = 0;
+
+ protected:
+  ~AdminOperations() = default;
+};
+
+/// One object per table: one RocksDB database, or one set of maps.
+class TableOperations : public DataOperations, public AdminOperations {
+ public:
+  virtual ~TableOperations() = default;
 
   /// false → Table takes its lock exclusively for data operations too
   /// (in-memory).
   virtual bool AllowsConcurrentDataOperations() const = 0;
+
+  /// A value → RunPeriodicMaintenance() is to be called at this interval.
+  /// nullopt in both backends for now.
+  virtual absl::optional<absl::Duration> MaintenanceInterval() const = 0;
+
+  /// Non-OK makes every request on the table fail. OK in both backends for
+  /// now.
+  virtual Status BackgroundError() const = 0;
+
+  /// Clean shutdown, under the exclusive lock. Persistent: closes the
+  /// database. In-memory: no-op.
+  virtual Status Close() = 0;
 };
 
 template <class CF>
