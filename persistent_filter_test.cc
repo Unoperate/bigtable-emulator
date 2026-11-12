@@ -53,7 +53,7 @@ class PersistentColumnFamilyStreamTest : public ::testing::Test {
   std::string const column_ = "col";
 
   void SetUp() override {
-    auto unit_test = ::testing::UnitTest::GetInstance();
+    auto* unit_test = ::testing::UnitTest::GetInstance();
     table_path_ = std::string("/tmp/filter_projects/") +
                   unit_test->current_test_info()->test_suite_name() + "_" +
                   unit_test->current_test_info()->name();
@@ -124,25 +124,28 @@ class PersistentColumnFamilyStreamTest : public ::testing::Test {
   }
 };
 
-static std::vector<std::string> Rows(std::vector<StreamedCell> const& cells) {
+namespace {
+
+std::vector<std::string> Rows(std::vector<StreamedCell> const& cells) {
   std::vector<std::string> res;
+  res.reserve(cells.size());
   for (auto const& cell : cells) {
     res.push_back(cell.row);
   }
   return res;
 }
 
-static std::vector<std::chrono::microseconds> Timestamps(
+std::vector<std::chrono::microseconds> Timestamps(
     std::vector<StreamedCell> const& cells) {
   std::vector<std::chrono::microseconds> res;
+  res.reserve(cells.size());
   for (auto const& cell : cells) {
     res.push_back(cell.timestamp);
   }
   return res;
 }
 
-static std::vector<InternalFilter> TimestampFilters(
-    TimestampRangeSet const& ranges) {
+std::vector<InternalFilter> TimestampFilters(TimestampRangeSet const& ranges) {
   std::vector<InternalFilter> res;
   for (auto const& range : ranges.disjoint_ranges()) {
     res.emplace_back(TimestampRange{range});
@@ -150,14 +153,16 @@ static std::vector<InternalFilter> TimestampFilters(
   return res;
 }
 
-static std::vector<std::string> Columns(
-    std::vector<StreamedCell> const& cells) {
+std::vector<std::string> Columns(std::vector<StreamedCell> const& cells) {
   std::vector<std::string> res;
+  res.reserve(cells.size());
   for (auto const& cell : cells) {
     res.push_back(cell.column);
   }
   return res;
 }
+
+}  // namespace
 
 TEST_F(PersistentColumnFamilyStreamTest, RowRangeAll) {
   std::vector<StreamedCell> data{

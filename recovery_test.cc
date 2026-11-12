@@ -97,13 +97,14 @@ class PersistentModifyColumnFamiliesRecoveryTest : public ::testing::Test {
     std::filesystem::remove_all("/tmp/recovery_projects");
   }
 
-  StatusOr<std::shared_ptr<Table>> CreatePersistentTable(
+  static StatusOr<std::shared_ptr<Table>> CreatePersistentTable(
       std::vector<std::string> const& column_families) {
     std::vector<std::string> cfs = column_families;
     return CreateTable(kModifyTableName, cfs, true);
   }
 
-  google::bigtable::admin::v2::ModifyColumnFamiliesRequest MakeModifyRequest() {
+  static google::bigtable::admin::v2::ModifyColumnFamiliesRequest
+  MakeModifyRequest() {
     google::bigtable::admin::v2::ModifyColumnFamiliesRequest request;
     request.set_name(kModifyTableName);
     return request;

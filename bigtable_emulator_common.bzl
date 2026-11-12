@@ -14,12 +14,12 @@
 #
 
 bigtable_emulator_common_hdrs = [
+    "bigtable_limits.h",
     "cell_view.h",
     "cluster.h",
     "column_family.h",
     "filter.h",
     "filtered_map.h",
-    "limits.h",
     "range_set.h",
     "row_streamer.h",
     "server.h",
