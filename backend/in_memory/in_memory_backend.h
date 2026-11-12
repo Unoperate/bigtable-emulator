@@ -36,6 +36,7 @@
 #include <memory>
 #include <stack>
 #include <string>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -61,21 +62,15 @@ class InMemoryTableOperations
   static StatusOr<std::unique_ptr<TableOperations>> Create(
       google::bigtable::admin::v2::Table const& schema);
 
-  std::unique_ptr<RowTransaction> NewRowTransaction(
-      std::string const& row_key) override;
+  /// `deadline` is ignored: the table lock is already exclusive.
+  StatusOr<std::unique_ptr<RowTransaction>> NewRowTransaction(
+      std::string const& row_key, Deadline deadline) override;
 
   StatusOr<CellStream> CreateCellStream(
       std::shared_ptr<StringRangeSet> range_set,
       absl::optional<google::bigtable::v2::RowFilter>) const override;
 
-  StatusOr<std::size_t> GetRowCountEstimate() override {
-    std::size_t row_count_estimate = 0;
-    for (auto const& cf : column_families_) {
-      row_count_estimate = std::max(cf.second->size(), row_count_estimate);
-    }
-
-    return row_count_estimate;
-  };
+  StatusOr<std::vector<RowKeySample>> SampleRowKeys() override;
 
   Status RemoveAllDataFromColumnFamilies() override {
     for (auto& column_family : column_families_) {
@@ -110,6 +105,16 @@ class InMemoryTableOperations
   void Cleanup() override { column_families_.clear(); }
 
   bool AllowsConcurrentDataOperations() const override { return false; }
+
+ private:
+  StatusOr<std::size_t> GetRowCountEstimate() const {
+    std::size_t row_count_estimate = 0;
+    for (auto const& cf : column_families_) {
+      row_count_estimate = std::max(cf.second->size(), row_count_estimate);
+    }
+
+    return row_count_estimate;
+  };
 };
 
 /// Reached only while the Table holds its lock, which outlives this object, so
@@ -126,7 +131,7 @@ class InMemoryRowTransaction : public RowTransaction {
     }
   };
 
-  Status commit() override {
+  Status Commit() override {
     committed_ = true;
     return Status();
   }
@@ -141,6 +146,8 @@ class InMemoryRowTransaction : public RowTransaction {
   Status SetCell(
       ::google::bigtable::v2::Mutation_SetCell const& set_cell,
       absl::optional<std::chrono::microseconds> timestamp_override) override;
+  Status MergeToCell(::google::bigtable::v2::Mutation_MergeToCell const&
+                         merge_to_cell) override;
   Status DeleteFromColumn(
       ::google::bigtable::v2::Mutation_DeleteFromColumn const&
           delete_from_column) override;
@@ -152,6 +159,10 @@ class InMemoryRowTransaction : public RowTransaction {
   StatusOr<::google::bigtable::v2::ReadModifyWriteRowResponse>
   ReadModifyWriteRow(
       google::bigtable::v2::ReadModifyWriteRowRequest const& request) override;
+
+  /// Writes are applied in place, so this sees the transaction's own writes.
+  StatusOr<bool> RowMatches(
+      absl::optional<btproto::RowFilter> const& filter) override;
 
  private:
   void Undo();

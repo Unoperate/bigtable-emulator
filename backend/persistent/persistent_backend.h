@@ -33,6 +33,7 @@
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -50,14 +51,16 @@ class PersistentTableOperations
   static StatusOr<std::unique_ptr<TableOperations>> OpenExisting(
       std::string const& data_root, google::bigtable::admin::v2::Table& schema);
 
-  std::unique_ptr<RowTransaction> NewRowTransaction(
-      std::string const& row_key) override;
+  /// `deadline` is not used yet.
+  StatusOr<std::unique_ptr<RowTransaction>> NewRowTransaction(
+      std::string const& row_key, Deadline deadline) override;
 
   StatusOr<CellStream> CreateCellStream(
       std::shared_ptr<StringRangeSet> range_set,
       absl::optional<google::bigtable::v2::RowFilter>) const override;
 
-  StatusOr<std::size_t> GetRowCountEstimate() override;
+  StatusOr<std::vector<RowKeySample>> SampleRowKeys() override;
+
   Status RemoveAllDataFromColumnFamilies() override;
 
   Status DropRowRange(std::string const& row_key_prefix) override;
@@ -87,6 +90,8 @@ class PersistentTableOperations
   friend PersistentRowTransaction;
 
  private:
+  StatusOr<std::size_t> GetRowCountEstimate() const;
+
   Status ReconcileColumnFamiliesToTarget(
       ::google::bigtable::admin::v2::Table const& target_schema);
 
@@ -114,13 +119,15 @@ class PersistentRowTransaction : public RowTransaction {
         db->BeginTransaction(rocksdb::WriteOptions()));
   }
 
-  Status commit() override;
+  Status Commit() override;
   Status AddToCell(
       ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
       absl::optional<std::chrono::microseconds> timestamp_override) override;
   Status SetCell(
       ::google::bigtable::v2::Mutation_SetCell const& set_cell,
       absl::optional<std::chrono::microseconds> timestamp_override) override;
+  Status MergeToCell(::google::bigtable::v2::Mutation_MergeToCell const&
+                         merge_to_cell) override;
   Status DeleteFromColumn(
       ::google::bigtable::v2::Mutation_DeleteFromColumn const&
           delete_from_column) override;
@@ -132,6 +139,11 @@ class PersistentRowTransaction : public RowTransaction {
   StatusOr<::google::bigtable::v2::ReadModifyWriteRowResponse>
   ReadModifyWriteRow(
       google::bigtable::v2::ReadModifyWriteRowRequest const& request) override;
+
+  /// Reads the latest committed state through a snapshot; does not see this
+  /// transaction's own writes yet.
+  StatusOr<bool> RowMatches(
+      absl::optional<btproto::RowFilter> const& filter) override;
 
  private:
   std::unique_ptr<rocksdb::Transaction> txn_;

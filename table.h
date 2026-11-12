@@ -75,7 +75,6 @@ class Table {
       google::bigtable::v2::ReadModifyWriteRowRequest const& request);
 
   Status SampleRowKeys(
-      double pass_probability,
       grpc::ServerWriter<google::bigtable::v2::SampleRowKeysResponse>* writer)
       const;
 

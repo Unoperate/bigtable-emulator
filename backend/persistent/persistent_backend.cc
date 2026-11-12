@@ -411,9 +411,16 @@ PersistentTableOperations::OpenExisting(
   return StatusOr<std::unique_ptr<TableOperations>>(std::move(res));
 }
 
-std::unique_ptr<RowTransaction> PersistentTableOperations::NewRowTransaction(
-    std::string const& row_key) {
-  return std::make_unique<PersistentRowTransaction>(*this, row_key, db_.get());
+StatusOr<std::unique_ptr<RowTransaction>>
+PersistentTableOperations::NewRowTransaction(std::string const& row_key,
+                                             Deadline /*deadline*/) {
+  return std::unique_ptr<RowTransaction>(
+      std::make_unique<PersistentRowTransaction>(*this, row_key, db_.get()));
+}
+
+StatusOr<std::vector<RowKeySample>> PersistentTableOperations::SampleRowKeys() {
+  return SampleRowKeysByScanning(*this,
+                                 [this] { return GetRowCountEstimate(); });
 }
 
 StatusOr<CellStream> PersistentTableOperations::CreateCellStream(
@@ -440,7 +447,7 @@ StatusOr<CellStream> PersistentTableOperations::CreateCellStream(
   return table_stream_ctor();
 }
 
-StatusOr<std::size_t> PersistentTableOperations::GetRowCountEstimate() {
+StatusOr<std::size_t> PersistentTableOperations::GetRowCountEstimate() const {
   // Just iterate all rows and count them.
   auto all_rows_set = std::make_shared<StringRangeSet>(StringRangeSet::All());
   auto maybe_all_rows_stream = CreateCellStream(all_rows_set, absl::nullopt);
@@ -641,7 +648,7 @@ PersistentTableOperations::LoadSchema() const {
   return schema;
 }
 
-Status PersistentRowTransaction::commit() {
+Status PersistentRowTransaction::Commit() {
   rocksdb::Status status = txn_->Commit();
   if (!status.ok()) {
     txn_->Rollback();
@@ -678,6 +685,18 @@ Status PersistentRowTransaction::SetCell(
                                       column_family->GetRaw()->GetName()));
   }
   return Status();
+}
+
+Status PersistentRowTransaction::MergeToCell(
+    ::google::bigtable::v2::Mutation_MergeToCell const& merge_to_cell) {
+  return UnimplementedError(
+      "Unsupported mutation type.",
+      GCP_ERROR_INFO().WithMetadata("mutation", merge_to_cell.DebugString()));
+}
+
+StatusOr<bool> PersistentRowTransaction::RowMatches(
+    absl::optional<btproto::RowFilter> const& filter) {
+  return RowHasMatchingCells(utilities_, row_key_, filter);
 }
 
 Status PersistentRowTransaction::AddToCell(

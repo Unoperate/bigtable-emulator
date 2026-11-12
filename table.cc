@@ -170,19 +170,8 @@ Status Table::PrepareSchema() {
 }
 
 Status Table::SampleRowKeys(
-    double pass_probability,
     grpc::ServerWriter<google::bigtable::v2::SampleRowKeysResponse>* writer)
     const {
-  if (pass_probability <= 0.0) {
-    return InvalidArgumentError(
-        "The sampling probabality must be positive",
-        GCP_ERROR_INFO().WithMetadata("provided sampling probability",
-                                      absl::StrFormat("%f", pass_probability)));
-  }
-
-  auto sample_every =
-      static_cast<std::uint64_t>(std::ceil(1.0 / pass_probability));
-
   /**
    * For Persistent Table, CreateCellStream will create new RocksDB Iterator.
    * However, each iterator can work on a different version of data,
@@ -191,115 +180,24 @@ Status Table::SampleRowKeys(
    */
   absl::WriterMutexLock lock(&mu_);
 
-  // First, stream all rows and cells and compute the offsets.
-  auto all_rows_set = std::make_shared<StringRangeSet>(StringRangeSet::All());
-  auto maybe_all_rows_stream =
-      utilities_->CreateCellStream(all_rows_set, absl::nullopt);
-  if (!maybe_all_rows_stream) {
-    return maybe_all_rows_stream.status();
+  auto maybe_samples = utilities_->SampleRowKeys();
+  if (!maybe_samples) {
+    return maybe_samples.status();
   }
+  auto& samples = *maybe_samples;
 
-  auto& stream = *maybe_all_rows_stream;
-
-  absl::optional<std::string> first_row_key;
-  // The first row read will be used as a constant estimate of row
-  // sizes. If we are sampling 1/n rows, the value added to the offset
-  // (which is to be regarded as the size of all the rows before the
-  // sampled one) will be (n * row_size_estimate).
-  //
-  // That is every time a row is sampled, we do: offset += (n *
-  // row_size_estimate).
-  std::size_t row_size_estimate = 0;
-
-  for (; stream; ++stream) {
-    if (first_row_key.has_value() &&
-        stream->row_key() != first_row_key.value()) {
-      break;
+  for (std::size_t i = 0; i != samples.size(); ++i) {
+    google::bigtable::v2::SampleRowKeysResponse resp;
+    resp.set_row_key(std::move(samples[i].row_key));
+    resp.set_offset_bytes(samples[i].offset_bytes);
+    if (i + 1 == samples.size()) {
+      auto opts = grpc::WriteOptions();
+      opts.set_last_message();
+      writer->WriteLast(std::move(resp), opts);
+    } else {
+      writer->Write(std::move(resp));
     }
-
-    first_row_key = stream->row_key();
-
-    row_size_estimate += stream->row_key().size();
-    row_size_estimate += stream->column_qualifier().size();
-    row_size_estimate += stream->value().size();
-    row_size_estimate += sizeof(stream->timestamp());
   }
-
-  if (!first_row_key.has_value()) {
-    // No rows in the table
-    google::bigtable::v2::SampleRowKeysResponse resp;
-    resp.set_row_key("");
-    resp.set_offset_bytes(0);
-
-    auto opts = grpc::WriteOptions();
-    opts.set_last_message();
-
-    writer->WriteLast(std::move(resp), opts);
-    return Status();
-  }
-
-  std::int64_t offset_delta = sample_every * row_size_estimate;
-
-  google::bigtable::v2::RowFilter sample_filter;
-  sample_filter.set_row_sample_filter(pass_probability);
-
-  auto maybe_stream = utilities_->CreateCellStream(all_rows_set, sample_filter);
-  if (!maybe_stream) {
-    return maybe_stream.status();
-  }
-
-  auto& sampled_stream = *maybe_stream;
-
-  std::int64_t offset = 0;
-
-  bool wrote_a_sample;
-
-  for (; sampled_stream; sampled_stream.Next(NextMode::kRow)) {
-    google::bigtable::v2::SampleRowKeysResponse resp;
-    offset += offset_delta;
-    resp.set_row_key(sampled_stream->row_key());
-    resp.set_offset_bytes(offset);
-
-    writer->Write(std::move(resp));
-
-    wrote_a_sample = true;
-  }
-
-  // Cloud bigtable client tests expect that, if they populated the
-  // table with at least one row, then at least one row sample is
-  // returned.
-  //
-  // In such a case, return any string that represents the last key,
-  // and an offset that is the estimated row size * the number of rows
-  // in the largest column family. We can return any string because
-  // the keys returned need not be in the table. See the proto
-  // specification.
-  if (!wrote_a_sample) {
-    auto maybe_row_count_estimate = utilities_->GetRowCountEstimate();
-    if (!maybe_row_count_estimate.ok()) {
-      return maybe_row_count_estimate.status();
-    }
-
-    std::size_t row_count_estimate = maybe_row_count_estimate.value();
-
-    std::int64_t this_offset = row_count_estimate * row_size_estimate;
-
-    google::bigtable::v2::SampleRowKeysResponse resp;
-    resp.set_row_key("last_key");
-    resp.set_offset_bytes(this_offset);
-    writer->Write(std::move(resp));
-
-    offset += this_offset;
-  }
-
-  google::bigtable::v2::SampleRowKeysResponse resp;
-  resp.set_row_key("");
-  // Client test code expects offset_bytes to be strictly
-  // increasing.
-  resp.set_offset_bytes(offset + 1);
-  auto opts = grpc::WriteOptions();
-  opts.set_last_message();
-  writer->WriteLast(std::move(resp), opts);
 
   return Status();
 }
@@ -400,20 +298,18 @@ StatusOr<std::shared_ptr<Table>> Table::Load(std::string const& table_name,
   return Open(std::move(placeholder), true, data_root, OpenMode::kOpenExisting);
 }
 
-Status Table::DoMutationsWithPossibleRollback(
-    std::string const& row_key,
+namespace {
+
+// TODO(prawilny): pass the request's deadline once Table's data methods take
+// one.
+Deadline const kNoDeadline = Deadline::max();
+
+/// Applies `mutations` to `row_transaction` in order and stops at the first
+/// failure. Does not commit.
+Status ApplyMutations(
+    RowTransaction& row_transaction,
     google::protobuf::RepeatedPtrField<google::bigtable::v2::Mutation> const&
         mutations) {
-  if (row_key.size() > kMaxRowLen) {
-    return InvalidArgumentError(
-        "The row_key is longer than 4KiB",
-        GCP_ERROR_INFO().WithMetadata("row_key size",
-                                      absl::StrFormat("%zu", row_key.size())));
-  }
-
-  std::unique_ptr<RowTransaction> row_transaction =
-      utilities_->NewRowTransaction(row_key);
-
   for (auto const& mutation : mutations) {
     if (mutation.has_set_cell()) {
       auto const& set_cell = mutation.set_cell();
@@ -438,7 +334,7 @@ Status Table::DoMutationsWithPossibleRollback(
       if (set_cell.timestamp_micros() == -1) {
         timestamp_override.emplace(NowTruncatedToMillis());
       }
-      auto status = row_transaction->SetCell(set_cell, timestamp_override);
+      auto status = row_transaction.SetCell(set_cell, timestamp_override);
       if (!status.ok()) {
         return status;
       }
@@ -470,7 +366,7 @@ Status Table::DoMutationsWithPossibleRollback(
         timestamp_override.emplace(std::move(timestamp));
       }
 
-      auto status = row_transaction->AddToCell(add_to_cell, timestamp_override);
+      auto status = row_transaction.AddToCell(add_to_cell, timestamp_override);
       if (!status.ok()) {
         return status;
       }
@@ -488,18 +384,18 @@ Status Table::DoMutationsWithPossibleRollback(
             "granularity).",
             GCP_ERROR_INFO().WithMetadata("mutation", mutation.DebugString()));
       }
-      auto status = row_transaction->DeleteFromColumn(delete_from_column);
+      auto status = row_transaction.DeleteFromColumn(delete_from_column);
       if (!status.ok()) {
         return status;
       }
     } else if (mutation.has_delete_from_family()) {
       auto const& delete_from_family = mutation.delete_from_family();
-      auto status = row_transaction->DeleteFromFamily(delete_from_family);
+      auto status = row_transaction.DeleteFromFamily(delete_from_family);
       if (!status.ok()) {
         return status;
       }
     } else if (mutation.has_delete_from_row()) {
-      auto status = row_transaction->DeleteFromRow();
+      auto status = row_transaction.DeleteFromRow();
       if (!status.ok()) {
         return status;
       }
@@ -510,10 +406,40 @@ Status Table::DoMutationsWithPossibleRollback(
     }
   }
 
+  return Status();
+}
+
+}  // anonymous namespace
+
+// TODO(prawilny): name it well - the persistent implementation should do N
+// transactions.
+Status Table::DoMutationsWithPossibleRollback(
+    std::string const& row_key,
+    google::protobuf::RepeatedPtrField<google::bigtable::v2::Mutation> const&
+        mutations) {
+  if (row_key.size() > kMaxRowLen) {
+    return InvalidArgumentError(
+        "The row_key is longer than 4KiB",
+        GCP_ERROR_INFO().WithMetadata("row_key size",
+                                      absl::StrFormat("%zu", row_key.size())));
+  }
+
+  auto maybe_row_transaction =
+      utilities_->NewRowTransaction(row_key, kNoDeadline);
+  if (!maybe_row_transaction) {
+    return maybe_row_transaction.status();
+  }
+  auto& row_transaction = *maybe_row_transaction;
+
+  auto status = ApplyMutations(*row_transaction, mutations);
+  if (!status.ok()) {
+    return status;
+  }
+
   // If we get here, all mutations on the row have succeeded. We can
   // commit and return which will prevent the destructor from undoing
   // the transaction.
-  return row_transaction->commit();
+  return row_transaction->Commit();
 }
 
 StatusOr<google::bigtable::v2::CheckAndMutateRowResponse>
@@ -547,37 +473,31 @@ Table::CheckAndMutateRow(
                                       request.DebugString()));
   }
 
-  auto range_set = std::make_shared<StringRangeSet>();
-  range_set->Sum(StringRangeSet::Range(row_key, false, row_key, false));
+  auto maybe_row_transaction =
+      utilities_->NewRowTransaction(row_key, kNoDeadline);
+  if (!maybe_row_transaction) {
+    return maybe_row_transaction.status();
+  }
+  auto& row_transaction = *maybe_row_transaction;
 
-  StatusOr<CellStream> maybe_stream;
+  absl::optional<google::bigtable::v2::RowFilter> predicate;
   if (request.has_predicate_filter()) {
-    maybe_stream = utilities_->CreateCellStream(
-        range_set, std::move(request.predicate_filter()));
-  } else {
-    maybe_stream = utilities_->CreateCellStream(range_set, absl::nullopt);
+    predicate = request.predicate_filter();
+  }
+  auto maybe_a_cell_is_found = row_transaction->RowMatches(predicate);
+  if (!maybe_a_cell_is_found) {
+    return maybe_a_cell_is_found.status();
+  }
+  bool const a_cell_is_found = *maybe_a_cell_is_found;
+
+  auto status = ApplyMutations(
+      *row_transaction,
+      a_cell_is_found ? request.true_mutations() : request.false_mutations());
+  if (!status.ok()) {
+    return status;
   }
 
-  if (!maybe_stream) {
-    return maybe_stream.status();
-  }
-
-  bool a_cell_is_found = false;
-
-  CellStream& stream = *maybe_stream;
-  if (stream) {  // At least one cell/value found when filter is applied
-    a_cell_is_found = true;
-  }
-
-  Status status;
-  if (a_cell_is_found) {
-    status = DoMutationsWithPossibleRollback(request.row_key(),
-                                             request.true_mutations());
-  } else {
-    status = DoMutationsWithPossibleRollback(request.row_key(),
-                                             request.false_mutations());
-  }
-
+  status = row_transaction->Commit();
   if (!status.ok()) {
     return status;
   }
@@ -702,15 +622,19 @@ Table::ReadModifyWriteRow(
 
   DataLock lock(mu_, *utilities_);
 
-  std::unique_ptr<RowTransaction> row_transaction =
-      utilities_->NewRowTransaction(request.row_key());
+  auto maybe_row_transaction =
+      utilities_->NewRowTransaction(request.row_key(), kNoDeadline);
+  if (!maybe_row_transaction) {
+    return maybe_row_transaction.status();
+  }
+  auto& row_transaction = *maybe_row_transaction;
 
   auto maybe_response = row_transaction->ReadModifyWriteRow(request);
   if (!maybe_response) {
     return maybe_response.status();
   }
 
-  row_transaction->commit();
+  row_transaction->Commit();
 
   return std::move(maybe_response.value());
 }

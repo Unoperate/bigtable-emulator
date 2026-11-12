@@ -104,9 +104,16 @@ StatusOr<std::unique_ptr<TableOperations>> InMemoryTableOperations::Create(
   return std::unique_ptr<TableOperations>(std::move(res));
 }
 
-std::unique_ptr<RowTransaction> InMemoryTableOperations::NewRowTransaction(
-    std::string const& row_key) {
-  return std::make_unique<InMemoryRowTransaction>(*this, row_key);
+StatusOr<std::unique_ptr<RowTransaction>>
+InMemoryTableOperations::NewRowTransaction(std::string const& row_key,
+                                           Deadline /*deadline*/) {
+  return std::unique_ptr<RowTransaction>(
+      std::make_unique<InMemoryRowTransaction>(*this, row_key));
+}
+
+StatusOr<std::vector<RowKeySample>> InMemoryTableOperations::SampleRowKeys() {
+  return SampleRowKeysByScanning(*this,
+                                 [this] { return GetRowCountEstimate(); });
 }
 
 StatusOr<CellStream> InMemoryTableOperations::CreateCellStream(
@@ -421,6 +428,18 @@ Status InMemoryRowTransaction::SetCell(
   }
 
   return Status();
+}
+
+Status InMemoryRowTransaction::MergeToCell(
+    ::google::bigtable::v2::Mutation_MergeToCell const& merge_to_cell) {
+  return UnimplementedError(
+      "Unsupported mutation type.",
+      GCP_ERROR_INFO().WithMetadata("mutation", merge_to_cell.DebugString()));
+}
+
+StatusOr<bool> InMemoryRowTransaction::RowMatches(
+    absl::optional<btproto::RowFilter> const& filter) {
+  return RowHasMatchingCells(utilities_, row_key_, filter);
 }
 
 StatusOr<::google::bigtable::v2::ReadModifyWriteRowResponse>
