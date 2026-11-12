@@ -55,12 +55,10 @@ struct DeleteValue {
   std::chrono::microseconds timestamp;
 };
 
-// NOLINTNEXTLINE(misc-multiple-inheritance)
 class InMemoryTableOperations
-    : public TableOperationsBase<InMemoryColumnFamily>,
-      public std::enable_shared_from_this<InMemoryTableOperations> {
+    : public TableOperationsBase<InMemoryColumnFamily> {
  public:
-  static StatusOr<std::shared_ptr<TableOperations>> Create(
+  static StatusOr<std::unique_ptr<TableOperations>> Create(
       google::bigtable::admin::v2::Table const& schema);
 
   std::unique_ptr<RowTransaction> NewRowTransaction(
@@ -112,17 +110,15 @@ class InMemoryTableOperations
   void Cleanup() override { column_families_.clear(); }
 
   bool AllowsConcurrentDataOperations() const override { return false; }
-
- private:
-  std::shared_ptr<InMemoryTableOperations> get() { return shared_from_this(); }
 };
 
+/// Reached only while the Table holds its lock, which outlives this object, so
+/// a reference to the operations is enough.
 class InMemoryRowTransaction : public RowTransaction {
  public:
-  explicit InMemoryRowTransaction(
-      std::shared_ptr<InMemoryTableOperations> utilities,
-      std::string const& row_key)
-      : RowTransaction(row_key), utilities_(std::move(utilities)) {}
+  explicit InMemoryRowTransaction(InMemoryTableOperations& utilities,
+                                  std::string const& row_key)
+      : RowTransaction(row_key), utilities_(utilities) {}
 
   ~InMemoryRowTransaction() override {
     if (!committed_) {
@@ -159,7 +155,7 @@ class InMemoryRowTransaction : public RowTransaction {
 
  private:
   void Undo();
-  std::shared_ptr<InMemoryTableOperations> utilities_;
+  InMemoryTableOperations& utilities_;
   bool committed_ = false;
   std::stack<absl::variant<DeleteValue, RestoreValue>> undo_;
 };

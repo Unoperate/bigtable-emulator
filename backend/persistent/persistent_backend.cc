@@ -150,7 +150,7 @@ StatusOr<btadmin::Table> ApplyModifyColumnFamiliesToSchemaOnly(
 
 }  // anonymous namespace
 
-StatusOr<std::shared_ptr<TableOperations>> PersistentTableOperations::CreateNew(
+StatusOr<std::unique_ptr<TableOperations>> PersistentTableOperations::CreateNew(
     std::string const& data_root, google::bigtable::admin::v2::Table& schema) {
   std::string rel = schema.name();
   std::filesystem::path db_path = std::filesystem::path(data_root) / rel;
@@ -203,8 +203,8 @@ StatusOr<std::shared_ptr<TableOperations>> PersistentTableOperations::CreateNew(
         GCP_ERROR_INFO().WithMetadata("path", db_path.string()));
   }
 
-  std::shared_ptr<PersistentTableOperations> res =
-      std::make_shared<PersistentTableOperations>();
+  std::unique_ptr<PersistentTableOperations> res =
+      std::make_unique<PersistentTableOperations>();
   res->db_.reset(raw_db);
   res->table_name_ = schema.name();
 
@@ -277,10 +277,10 @@ StatusOr<std::shared_ptr<TableOperations>> PersistentTableOperations::CreateNew(
       return pending.status();
     }
   }
-  return StatusOr<std::shared_ptr<TableOperations>>(std::move(res));
+  return StatusOr<std::unique_ptr<TableOperations>>(std::move(res));
 }
 
-StatusOr<std::shared_ptr<TableOperations>>
+StatusOr<std::unique_ptr<TableOperations>>
 PersistentTableOperations::OpenExisting(
     std::string const& data_root, google::bigtable::admin::v2::Table& schema) {
   bool const create_if_missing = false;
@@ -339,8 +339,8 @@ PersistentTableOperations::OpenExisting(
         GCP_ERROR_INFO().WithMetadata("path", db_path.string()));
   }
 
-  std::shared_ptr<PersistentTableOperations> res =
-      std::make_shared<PersistentTableOperations>();
+  std::unique_ptr<PersistentTableOperations> res =
+      std::make_unique<PersistentTableOperations>();
   res->db_.reset(raw_db);
   res->table_name_ = schema.name();
 
@@ -408,13 +408,12 @@ PersistentTableOperations::OpenExisting(
     }
   }
 
-  return StatusOr<std::shared_ptr<TableOperations>>(std::move(res));
+  return StatusOr<std::unique_ptr<TableOperations>>(std::move(res));
 }
 
 std::unique_ptr<RowTransaction> PersistentTableOperations::NewRowTransaction(
     std::string const& row_key) {
-  return std::make_unique<PersistentRowTransaction>(this->get(), row_key,
-                                                    db_.get());
+  return std::make_unique<PersistentRowTransaction>(*this, row_key, db_.get());
 }
 
 StatusOr<CellStream> PersistentTableOperations::CreateCellStream(
@@ -656,7 +655,7 @@ Status PersistentRowTransaction::commit() {
 Status PersistentRowTransaction::SetCell(
     ::google::bigtable::v2::Mutation_SetCell const& set_cell,
     absl::optional<std::chrono::microseconds> timestamp_override) {
-  auto maybe_column_family = utilities_->FindColumnFamily(set_cell);
+  auto maybe_column_family = utilities_.FindColumnFamily(set_cell);
   if (!maybe_column_family) {
     return maybe_column_family.status();
   }
@@ -684,7 +683,7 @@ Status PersistentRowTransaction::SetCell(
 Status PersistentRowTransaction::AddToCell(
     ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
     absl::optional<std::chrono::microseconds> timestamp_override) {
-  auto find_status = utilities_->FindColumnFamily(add_to_cell);
+  auto find_status = utilities_.FindColumnFamily(add_to_cell);
   if (!find_status.ok()) {
     return find_status.status();
   }
@@ -767,7 +766,7 @@ Status PersistentRowTransaction::AddToCell(
 Status PersistentRowTransaction::DeleteFromColumn(
     ::google::bigtable::v2::Mutation_DeleteFromColumn const&
         delete_from_column) {
-  auto maybe_column_family = utilities_->FindColumnFamily(delete_from_column);
+  auto maybe_column_family = utilities_.FindColumnFamily(delete_from_column);
   if (!maybe_column_family.ok()) {
     return maybe_column_family.status();
   }
@@ -869,7 +868,7 @@ Status PersistentRowTransaction::DeleteFromRow() {
   rocksdb::Endpoint start(row_prefix, false);
   rocksdb::Endpoint end(row_prefix, true);
 
-  for (auto& column_family : *utilities_) {
+  for (auto& column_family : utilities_) {
     // TODO(gustaw): Move locking out of the mutations.
     rocksdb::Status status =
         txn_->GetRangeLock(column_family.second->GetRaw(), start, end);
@@ -912,13 +911,13 @@ Status PersistentRowTransaction::DeleteFromRow() {
 Status PersistentRowTransaction::DeleteFromFamily(
     ::google::bigtable::v2::Mutation_DeleteFromFamily const&
         delete_from_family) {
-  auto maybe_column_family = utilities_->FindColumnFamily(delete_from_family);
+  auto maybe_column_family = utilities_.FindColumnFamily(delete_from_family);
   if (!maybe_column_family.ok()) {
     return maybe_column_family.status();
   }
 
-  auto column_family_it = utilities_->find(delete_from_family.family_name());
-  if (column_family_it == utilities_->end()) {
+  auto column_family_it = utilities_.find(delete_from_family.family_name());
+  if (column_family_it == utilities_.end()) {
     return NotFoundError(
         "column family not found in table",
         GCP_ERROR_INFO().WithMetadata("column family",
@@ -986,7 +985,7 @@ PersistentRowTransaction::ReadModifyWriteRow(
   std::map<std::string, InMemoryColumnFamily> tmp_families;
 
   for (auto const& rule : request.rules()) {
-    auto maybe_column_family = utilities_->FindColumnFamily(rule);
+    auto maybe_column_family = utilities_.FindColumnFamily(rule);
     if (!maybe_column_family) {
       return maybe_column_family.status();
     }

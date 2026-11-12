@@ -1930,7 +1930,7 @@ TEST(FiltersEndToEnd, ColumnRange) {
   filter.mutable_column_range_filter()->set_start_qualifier_closed("b00");
   filter.mutable_column_range_filter()->set_end_qualifier_open("b02");
 
-  auto utilities = table->GetUtilities();
+  auto* utilities = table->GetUtilities();
   auto maybe_stream = utilities->CreateCellStream(all_rows_set, filter);
   ASSERT_STATUS_OK(maybe_stream);
 
@@ -1974,7 +1974,7 @@ TEST(PersistentFiltersEndToEnd, ColumnRange) {
   filter.mutable_column_range_filter()->set_family_name("family1");
   filter.mutable_column_range_filter()->set_start_qualifier_closed("b00");
   filter.mutable_column_range_filter()->set_end_qualifier_open("b02");
-  auto utilities = table->GetUtilities();
+  auto* utilities = table->GetUtilities();
   auto maybe_stream = utilities->CreateCellStream(all_rows_set, filter);
   ASSERT_STATUS_OK(maybe_stream);
   std::vector<TestCell> expected = {

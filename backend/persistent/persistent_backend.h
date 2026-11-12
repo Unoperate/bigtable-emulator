@@ -41,15 +41,13 @@ namespace emulator {
 
 class PersistentRowTransaction;
 
-// NOLINTNEXTLINE(misc-multiple-inheritance)
 class PersistentTableOperations
-    : public TableOperationsBase<PersistentColumnFamily>,
-      public std::enable_shared_from_this<PersistentTableOperations> {
+    : public TableOperationsBase<PersistentColumnFamily> {
  public:
-  static StatusOr<std::shared_ptr<TableOperations>> CreateNew(
+  static StatusOr<std::unique_ptr<TableOperations>> CreateNew(
       std::string const& data_root, google::bigtable::admin::v2::Table& schema);
 
-  static StatusOr<std::shared_ptr<TableOperations>> OpenExisting(
+  static StatusOr<std::unique_ptr<TableOperations>> OpenExisting(
       std::string const& data_root, google::bigtable::admin::v2::Table& schema);
 
   std::unique_ptr<RowTransaction> NewRowTransaction(
@@ -92,10 +90,6 @@ class PersistentTableOperations
   Status ReconcileColumnFamiliesToTarget(
       ::google::bigtable::admin::v2::Table const& target_schema);
 
-  std::shared_ptr<PersistentTableOperations> get() {
-    return shared_from_this();
-  }
-
   std::string table_name_;
   /**
    * To close a rocksdb database, in the simplest case it is enough to delete a
@@ -108,12 +102,14 @@ class PersistentTableOperations
   std::shared_ptr<rocksdb::TransactionDB> db_;
 };
 
+/// Reached only while the Table holds its lock, which outlives this object, so
+/// a reference to the operations is enough.
 class PersistentRowTransaction : public RowTransaction {
  public:
-  explicit PersistentRowTransaction(
-      std::shared_ptr<PersistentTableOperations> utilities,
-      std::string const& row_key, rocksdb::TransactionDB* db)
-      : RowTransaction(row_key), utilities_(std::move(utilities)) {
+  explicit PersistentRowTransaction(PersistentTableOperations& utilities,
+                                    std::string const& row_key,
+                                    rocksdb::TransactionDB* db)
+      : RowTransaction(row_key), utilities_(utilities) {
     txn_ = std::unique_ptr<rocksdb::Transaction>(
         db->BeginTransaction(rocksdb::WriteOptions()));
   }
@@ -139,7 +135,7 @@ class PersistentRowTransaction : public RowTransaction {
 
  private:
   std::unique_ptr<rocksdb::Transaction> txn_;
-  std::shared_ptr<PersistentTableOperations> utilities_;
+  PersistentTableOperations& utilities_;
 };
 
 }  // namespace emulator

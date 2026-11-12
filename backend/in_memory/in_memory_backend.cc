@@ -77,9 +77,9 @@ void ProcessReadModifyWriteResult(
 }
 }  // anonymous namespace
 
-StatusOr<std::shared_ptr<TableOperations>> InMemoryTableOperations::Create(
+StatusOr<std::unique_ptr<TableOperations>> InMemoryTableOperations::Create(
     google::bigtable::admin::v2::Table const& schema) {
-  auto res = std::make_shared<InMemoryTableOperations>();
+  auto res = std::make_unique<InMemoryTableOperations>();
   for (auto const& column_family_def : schema.column_families()) {
     absl::optional<google::bigtable::admin::v2::Type> opt_value_type =
         absl::nullopt;
@@ -101,12 +101,12 @@ StatusOr<std::shared_ptr<TableOperations>> InMemoryTableOperations::Create(
                                     std::make_shared<InMemoryColumnFamily>());
     }
   }
-  return std::shared_ptr<TableOperations>(std::move(res));
+  return std::unique_ptr<TableOperations>(std::move(res));
 }
 
 std::unique_ptr<RowTransaction> InMemoryTableOperations::NewRowTransaction(
     std::string const& row_key) {
-  return std::make_unique<InMemoryRowTransaction>(this->get(), row_key);
+  return std::make_unique<InMemoryRowTransaction>(*this, row_key);
 }
 
 StatusOr<CellStream> InMemoryTableOperations::CreateCellStream(
@@ -241,7 +241,7 @@ InMemoryTableOperations::ModifyColumnFamilies(
 Status InMemoryRowTransaction::AddToCell(
     ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
     absl::optional<std::chrono::microseconds> timestamp_override) {
-  auto status = utilities_->FindColumnFamily(add_to_cell);
+  auto status = utilities_.FindColumnFamily(add_to_cell);
   if (!status.ok()) {
     return status.status();
   }
@@ -283,7 +283,7 @@ Status InMemoryRowTransaction::AddToCell(
 Status InMemoryRowTransaction::DeleteFromColumn(
     ::google::bigtable::v2::Mutation_DeleteFromColumn const&
         delete_from_column) {
-  auto maybe_column_family = utilities_->FindColumnFamily(delete_from_column);
+  auto maybe_column_family = utilities_.FindColumnFamily(delete_from_column);
   if (!maybe_column_family.ok()) {
     return maybe_column_family.status();
   }
@@ -324,7 +324,7 @@ Status InMemoryRowTransaction::DeleteFromColumn(
 
 Status InMemoryRowTransaction::DeleteFromRow() {
   bool row_existed = false;
-  for (auto& column_family : *utilities_) {
+  for (auto& column_family : utilities_) {
     auto deleted_columns = column_family.second->DeleteRow(row_key_);
 
     for (auto& column : deleted_columns) {
@@ -351,13 +351,13 @@ Status InMemoryRowTransaction::DeleteFromFamily(
         delete_from_family) {
   // If the request references an incorrect schema (non-existent
   // column family) then return a failure status error immediately.
-  auto maybe_column_family = utilities_->FindColumnFamily(delete_from_family);
+  auto maybe_column_family = utilities_.FindColumnFamily(delete_from_family);
   if (!maybe_column_family.ok()) {
     return maybe_column_family.status();
   }
 
-  auto column_family_it = utilities_->find(delete_from_family.family_name());
-  if (column_family_it == utilities_->end()) {
+  auto column_family_it = utilities_.find(delete_from_family.family_name());
+  if (column_family_it == utilities_.end()) {
     return NotFoundError(
         "column family not found in table",
         GCP_ERROR_INFO().WithMetadata("column family",
@@ -393,7 +393,7 @@ Status InMemoryRowTransaction::DeleteFromFamily(
 Status InMemoryRowTransaction::SetCell(
     ::google::bigtable::v2::Mutation_SetCell const& set_cell,
     absl::optional<std::chrono::microseconds> timestamp_override) {
-  auto maybe_column_family = utilities_->FindColumnFamily(set_cell);
+  auto maybe_column_family = utilities_.FindColumnFamily(set_cell);
   if (!maybe_column_family) {
     return maybe_column_family.status();
   }
@@ -438,7 +438,7 @@ InMemoryRowTransaction::ReadModifyWriteRow(
   std::map<std::string, InMemoryColumnFamily> tmp_families;
 
   for (auto const& rule : request.rules()) {
-    auto maybe_column_family = utilities_->FindColumnFamily(rule);
+    auto maybe_column_family = utilities_.FindColumnFamily(rule);
     if (!maybe_column_family) {
       return maybe_column_family.status();
     }

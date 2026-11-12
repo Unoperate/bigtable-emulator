@@ -60,8 +60,8 @@ Status SetCellsInMultipleRows(
 StatusOr<bool> HasInMemoryRowBool(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key) {
-  auto utilities =
-      std::static_pointer_cast<InMemoryTableOperations>(table->GetUtilities());
+  auto* utilities =
+      static_cast<InMemoryTableOperations*>(table->GetUtilities());
   auto column_family_it = utilities->find(column_family);
   if (column_family_it == utilities->end()) {
     return NotFoundError(
@@ -82,8 +82,8 @@ StatusOr<bool> HasInMemoryRowBool(
 StatusOr<bool> HasPersistentRowBool(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key) {
-  auto utilities = std::static_pointer_cast<PersistentTableOperations>(
-      table->GetUtilities());
+  auto* utilities =
+      static_cast<PersistentTableOperations*>(table->GetUtilities());
   auto column_family_it = utilities->find(column_family);
   if (column_family_it == utilities->end()) {
     return NotFoundError(

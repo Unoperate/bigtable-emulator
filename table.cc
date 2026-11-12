@@ -313,7 +313,7 @@ StatusOr<std::shared_ptr<Table>> Table::Open(
   Status parse_result = res->PrepareSchema();
   if (!parse_result.ok()) return parse_result;
 
-  StatusOr<std::shared_ptr<TableOperations>> maybe_utilities;
+  StatusOr<std::unique_ptr<TableOperations>> maybe_utilities;
   if (!should_persist) {
     maybe_utilities = InMemoryTableOperations::Create(res->schema_);
   } else {
@@ -327,7 +327,7 @@ StatusOr<std::shared_ptr<Table>> Table::Open(
   }
 
   if (!maybe_utilities.ok()) return maybe_utilities.status();
-  res->utilities_ = maybe_utilities.value();
+  res->utilities_ = *std::move(maybe_utilities);
   // On Table::Load, PrepareSchema ran on a placeholder; OpenExisting then
   // might have replaced schema_ with the persisted schema which was not
   // validated.

@@ -84,8 +84,9 @@ class Table {
 
   void MarkForDeletion();
 
-  // For testing only
-  std::shared_ptr<TableOperations> GetUtilities() { return utilities_; }
+  // TODO(prawilny): make it follow appropriate convention so that nobody uses
+  // it by accident. For testing only
+  TableOperations* GetUtilities() { return utilities_.get(); }
 
   ~Table() = default;
 
@@ -114,7 +115,7 @@ class Table {
   /// `utilities_->AllowsConcurrentDataOperations()`, exclusive otherwise;
   /// admin operations always take it exclusive.
   mutable absl::Mutex mu_;
-  std::shared_ptr<TableOperations> utilities_;
+  std::unique_ptr<TableOperations> utilities_;
 };
 
 }  // namespace emulator

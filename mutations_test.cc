@@ -134,8 +134,8 @@ Status HasInMemoryColumn(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key,
     std::string const& column_qualifier) {
-  auto utilities =
-      std::static_pointer_cast<InMemoryTableOperations>(table->GetUtilities());
+  auto* utilities =
+      static_cast<InMemoryTableOperations*>(table->GetUtilities());
   auto column_family_it = utilities->find(column_family);
   if (column_family_it == utilities->end()) {
     return NotFoundError(
@@ -168,8 +168,8 @@ Status HasPersistentColumn(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key,
     std::string const& column_qualifier) {
-  auto utilities = std::static_pointer_cast<PersistentTableOperations>(
-      table->GetUtilities());
+  auto* utilities =
+      static_cast<PersistentTableOperations*>(table->GetUtilities());
   auto column_family_it = utilities->find(column_family);
   if (column_family_it == utilities->end()) {
     return NotFoundError(
@@ -200,8 +200,8 @@ StatusOr<std::map<std::chrono::microseconds, std::string>> GetInMemoryColumn(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key,
     std::string const& column_qualifier) {
-  auto utilities =
-      std::static_pointer_cast<InMemoryTableOperations>(table->GetUtilities());
+  auto* utilities =
+      static_cast<InMemoryTableOperations*>(table->GetUtilities());
   auto column_family_it = utilities->find(column_family);
   if (column_family_it == utilities->end()) {
     return NotFoundError(
@@ -237,8 +237,8 @@ StatusOr<std::map<std::chrono::microseconds, std::string>> GetPersistentColumn(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key,
     std::string const& column_qualifier) {
-  auto utilities = std::static_pointer_cast<PersistentTableOperations>(
-      table->GetUtilities());
+  auto* utilities =
+      static_cast<PersistentTableOperations*>(table->GetUtilities());
   auto column_family_it = utilities->find(column_family);
   if (column_family_it == utilities->end()) {
     return NotFoundError(

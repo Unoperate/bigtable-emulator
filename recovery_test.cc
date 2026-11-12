@@ -378,8 +378,8 @@ TEST_F(PersistentModifyColumnFamiliesRecoveryTest,
 
   ASSERT_STATUS_OK(HasPersistentCell(loaded_table, "fam_a", "row1", "col1",
                                      1000, "value_a"));
-  auto utils = std::static_pointer_cast<PersistentTableOperations>(
-      loaded_table->GetUtilities());
+  auto* utils =
+      static_cast<PersistentTableOperations*>(loaded_table->GetUtilities());
   EXPECT_EQ(utils->find("fam_b"), utils->end());
 }
 

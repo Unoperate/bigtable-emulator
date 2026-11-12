@@ -69,8 +69,8 @@ Status HasInMemoryCell(
     std::string const& column_family, std::string const& row_key,
     std::string const& column_qualifier, int64_t timestamp_micros,
     std::string const& value) {
-  auto utilities =
-      std::static_pointer_cast<InMemoryTableOperations>(table->GetUtilities());
+  auto* utilities =
+      static_cast<InMemoryTableOperations*>(table->GetUtilities());
   auto column_family_it = utilities->find(column_family);
   if (column_family_it == utilities->end()) {
     return NotFoundError(
@@ -121,8 +121,8 @@ Status HasPersistentCell(
     std::string const& column_family, std::string const& row_key,
     std::string const& column_qualifier, int64_t timestamp_micros,
     std::string const& value) {
-  auto utilities = std::static_pointer_cast<PersistentTableOperations>(
-      table->GetUtilities());
+  auto* utilities =
+      static_cast<PersistentTableOperations*>(table->GetUtilities());
   auto column_family_it = utilities->find(column_family);
   if (column_family_it == utilities->end()) {
     return NotFoundError(
@@ -160,8 +160,8 @@ Status HasPersistentCell(
 Status HasInMemoryRow(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key) {
-  auto utilities =
-      std::static_pointer_cast<InMemoryTableOperations>(table->GetUtilities());
+  auto* utilities =
+      static_cast<InMemoryTableOperations*>(table->GetUtilities());
   auto column_family_it = utilities->find(column_family);
   if (column_family_it == utilities->end()) {
     return NotFoundError(
@@ -185,8 +185,8 @@ Status HasInMemoryRow(
 Status HasPersistentRow(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key) {
-  auto utilities = std::static_pointer_cast<PersistentTableOperations>(
-      table->GetUtilities());
+  auto* utilities =
+      static_cast<PersistentTableOperations*>(table->GetUtilities());
   auto column_family_it = utilities->find(column_family);
   if (column_family_it == utilities->end()) {
     return NotFoundError(
