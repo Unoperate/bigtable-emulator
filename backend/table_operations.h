@@ -181,6 +181,16 @@ class TableOperationsBase : public TableOperations {
   std::map<std::string, std::shared_ptr<CF>> column_families_;
 };
 
+/// Shared implementation of DataOperations::CreateCellStream(): merges the
+/// streams returned by `create_column_family_streams` (one per column family)
+/// into a FilteredTableStream and applies `filter` on top. Depending on
+/// `filter`, `create_column_family_streams` may be called several times; each
+/// call must return new streams.
+StatusOr<CellStream> CreateFilteredTableStream(
+    std::function<std::vector<std::unique_ptr<FilteredColumnFamilyStream>>()>
+        create_column_family_streams,
+    absl::optional<btproto::RowFilter> const& filter);
+
 /// Shared implementation of RowTransaction::RowMatches(): streams the cells of
 /// `row_key` through `filter` and reports whether any is left.
 StatusOr<bool> RowHasMatchingCells(

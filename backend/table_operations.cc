@@ -19,6 +19,7 @@
 #include "backend/in_memory/in_memory_column_family.h"
 #include "column_family.h"
 #include "filter.h"
+#include "filtered_table_stream.h"
 #include "range_set.h"
 #include <google/bigtable/admin/v2/types.pb.h>
 #include <google/bigtable/v2/bigtable.pb.h>
@@ -102,6 +103,23 @@ Status ValidateAddToCellTransaction(
   }
 
   return Status();
+}
+
+StatusOr<CellStream> CreateFilteredTableStream(
+    std::function<std::vector<std::unique_ptr<FilteredColumnFamilyStream>>()>
+        create_column_family_streams,
+    absl::optional<btproto::RowFilter> const& filter) {
+  auto table_stream_ctor = [create_column_family_streams =
+                                std::move(create_column_family_streams)] {
+    return CellStream(
+        std::make_unique<FilteredTableStream>(create_column_family_streams()));
+  };
+
+  if (filter.has_value()) {
+    return CreateFilter(filter.value(), table_stream_ctor);
+  }
+
+  return table_stream_ctor();
 }
 
 StatusOr<bool> RowHasMatchingCells(

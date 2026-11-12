@@ -22,7 +22,6 @@
 #include "backend/table_operations.h"
 #include "column_family.h"
 #include "filter.h"
-#include "filtered_table_stream.h"
 #include "google/protobuf/util/field_mask_util.h"
 #include <google/bigtable/admin/v2/bigtable_table_admin.pb.h>
 #include <google/bigtable/admin/v2/table.pb.h>
@@ -119,23 +118,18 @@ StatusOr<std::vector<RowKeySample>> InMemoryTableOperations::SampleRowKeys() {
 StatusOr<CellStream> InMemoryTableOperations::CreateCellStream(
     std::shared_ptr<StringRangeSet> range_set,
     absl::optional<google::bigtable::v2::RowFilter> maybe_row_filter) const {
-  auto table_stream_ctor = [range_set = std::move(range_set), this] {
-    std::vector<std::unique_ptr<FilteredColumnFamilyStream>> per_cf_streams;
-    per_cf_streams.reserve(column_families_.size());
-    for (auto const& column_family : column_families_) {
-      auto stream = column_family.second->GetFilteredColumnFamilyStream(
-          range_set, column_family.first);
-      per_cf_streams.emplace_back(std::move(stream));
-    }
-    return CellStream(
-        std::make_unique<FilteredTableStream>(std::move(per_cf_streams)));
-  };
-
-  if (maybe_row_filter.has_value()) {
-    return CreateFilter(maybe_row_filter.value(), table_stream_ctor);
-  }
-
-  return table_stream_ctor();
+  return CreateFilteredTableStream(
+      [range_set = std::move(range_set), this] {
+        std::vector<std::unique_ptr<FilteredColumnFamilyStream>> per_cf_streams;
+        per_cf_streams.reserve(column_families_.size());
+        for (auto const& column_family : column_families_) {
+          auto stream = column_family.second->GetFilteredColumnFamilyStream(
+              range_set, column_family.first);
+          per_cf_streams.emplace_back(std::move(stream));
+        }
+        return per_cf_streams;
+      },
+      maybe_row_filter);
 }
 
 StatusOr<google::bigtable::admin::v2::Table>

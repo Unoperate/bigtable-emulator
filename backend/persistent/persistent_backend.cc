@@ -25,7 +25,6 @@
 #include "backend/table_operations.h"
 #include "column_family.h"
 #include "filter.h"
-#include "filtered_table_stream.h"
 #include "google/protobuf/util/field_mask_util.h"
 #include "range_set.h"
 #include "rocksdb/utilities/transaction.h"
@@ -427,24 +426,18 @@ StatusOr<CellStream> PersistentTableOperations::CreateCellStream(
     std::shared_ptr<StringRangeSet> range_set,
     absl::optional<google::bigtable::v2::RowFilter> maybe_row_filter) const {
   auto snapshot = std::make_shared<rocksdb::ManagedSnapshot>(db_.get());
-  auto table_stream_ctor = [range_set = std::move(range_set),
-                            snapshot = std::move(snapshot), this] {
-    std::vector<std::unique_ptr<FilteredColumnFamilyStream>> per_cf_streams;
-    per_cf_streams.reserve(column_families_.size());
-    for (auto const& handle : column_families_) {
-      auto stream = handle.second->GetFilteredColumnFamilyStream(
-          range_set, handle.first, snapshot);
-      per_cf_streams.emplace_back(std::move(stream));
-    }
-    return CellStream(
-        std::make_unique<FilteredTableStream>(std::move(per_cf_streams)));
-  };
-
-  if (maybe_row_filter.has_value()) {
-    return CreateFilter(maybe_row_filter.value(), table_stream_ctor);
-  }
-
-  return table_stream_ctor();
+  return CreateFilteredTableStream(
+      [range_set = std::move(range_set), snapshot = std::move(snapshot), this] {
+        std::vector<std::unique_ptr<FilteredColumnFamilyStream>> per_cf_streams;
+        per_cf_streams.reserve(column_families_.size());
+        for (auto const& handle : column_families_) {
+          auto stream = handle.second->GetFilteredColumnFamilyStream(
+              range_set, handle.first, snapshot);
+          per_cf_streams.emplace_back(std::move(stream));
+        }
+        return per_cf_streams;
+      },
+      maybe_row_filter);
 }
 
 StatusOr<std::size_t> PersistentTableOperations::GetRowCountEstimate() const {
