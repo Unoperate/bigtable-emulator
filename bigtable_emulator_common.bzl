@@ -14,12 +14,16 @@
 #
 
 bigtable_emulator_common_hdrs = [
+    "backend/in_memory/in_memory_backend.h",
+    "backend/persistent/persistent_backend.h",
+    "backend/table_operations.h",
     "bigtable_limits.h",
     "cell_view.h",
     "cluster.h",
     "column_family.h",
     "filter.h",
     "filtered_map.h",
+    "filtered_table_stream.h",
     "range_set.h",
     "row_streamer.h",
     "server.h",
@@ -31,9 +35,13 @@ bigtable_emulator_common_hdrs = [
 ]
 
 bigtable_emulator_common_srcs = [
+    "backend/in_memory/in_memory_backend.cc",
+    "backend/persistent/persistent_backend.cc",
+    "backend/table_operations.cc",
     "cluster.cc",
     "column_family.cc",
     "filter.cc",
+    "filtered_table_stream.cc",
     "range_set.cc",
     "row_streamer.cc",
     "server.cc",

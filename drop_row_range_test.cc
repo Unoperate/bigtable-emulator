@@ -18,6 +18,8 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_format.h"
+#include "backend/in_memory/in_memory_backend.h"
+#include "backend/persistent/persistent_backend.h"
 #include "column_family.h"
 #include "key_coder.h"
 #include "table.h"

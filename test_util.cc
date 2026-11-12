@@ -1,6 +1,8 @@
 #include "test_util.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
+#include "backend/in_memory/in_memory_backend.h"
+#include "backend/persistent/persistent_backend.h"
 #include "key_coder.h"
 #include "table.h"
 #include <google/bigtable/admin/v2/table.pb.h>

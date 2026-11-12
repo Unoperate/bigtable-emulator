@@ -17,6 +17,7 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include "column_family.h"
 #include "filter.h"
+#include "filtered_table_stream.h"
 #include "range_set.h"
 #include "re2/re2.h"
 #include "test_util.h"
