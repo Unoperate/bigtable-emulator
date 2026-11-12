@@ -129,9 +129,8 @@ Status HasPersistentCell(
   auto const& cf = std::static_pointer_cast<PersistentColumnFamily>(
       column_family_it->second);
 
-  auto const encoded_key =
-      KeyCoder::Encode(row_key, column_qualifier,
-                       static_cast<uint64_t>(timestamp_micros));
+  auto const encoded_key = KeyCoder::Encode(
+      row_key, column_qualifier, static_cast<uint64_t>(timestamp_micros));
   auto iter = utilities->GetIterator(cf);
   iter->Seek(encoded_key);
   if (!iter->Valid() || iter->key() != encoded_key) {

@@ -38,8 +38,7 @@ std::string DumpColumnRow(ColumnRow const& col_row,
     ss << prefix << "@"
        << std::chrono::duration_cast<std::chrono::milliseconds>(cell.first)
               .count()
-       << "ms: " << cell.second
-       << std::endl;
+       << "ms: " << cell.second << std::endl;
   }
   return ss.str();
 }

@@ -2899,7 +2899,8 @@ TEST(MutationTimestampGranularity, AddToCellMinusOneAccepted) {
   EXPECT_STATUS_OK(HasInMemoryRow(table, aggregate_family, row_key));
 }
 
-TEST(MutationTimestampGranularity, DeleteFromColumnNonMillisecondRangeRejected) {
+TEST(MutationTimestampGranularity,
+     DeleteFromColumnNonMillisecondRangeRejected) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
   auto const* const row_key = "0";

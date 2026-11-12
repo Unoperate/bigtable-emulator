@@ -103,8 +103,7 @@ class PersistentModifyColumnFamiliesRecoveryTest : public ::testing::Test {
     return CreateTable(kModifyTableName, cfs, true);
   }
 
-  google::bigtable::admin::v2::ModifyColumnFamiliesRequest
-  MakeModifyRequest() {
+  google::bigtable::admin::v2::ModifyColumnFamiliesRequest MakeModifyRequest() {
     google::bigtable::admin::v2::ModifyColumnFamiliesRequest request;
     request.set_name(kModifyTableName);
     return request;
@@ -339,12 +338,12 @@ TEST_F(PersistentModifyColumnFamiliesRecoveryTest,
   ASSERT_STATUS_OK(maybe_loaded);
   auto loaded_table = maybe_loaded.value();
 
-  ASSERT_STATUS_OK(
-      HasPersistentCell(loaded_table, "fam_a", "row1", "col1", 1000, "value_a"));
-  ASSERT_STATUS_OK(
-      HasPersistentCell(loaded_table, "fam_b", "row1", "col1", 2000, "value_b"));
-  ASSERT_STATUS_OK(
-      HasPersistentCell(loaded_table, "fam_c", "row2", "col1", 3000, "value_c"));
+  ASSERT_STATUS_OK(HasPersistentCell(loaded_table, "fam_a", "row1", "col1",
+                                     1000, "value_a"));
+  ASSERT_STATUS_OK(HasPersistentCell(loaded_table, "fam_b", "row1", "col1",
+                                     2000, "value_b"));
+  ASSERT_STATUS_OK(HasPersistentCell(loaded_table, "fam_c", "row2", "col1",
+                                     3000, "value_c"));
 }
 
 TEST_F(PersistentModifyColumnFamiliesRecoveryTest,
@@ -375,8 +374,8 @@ TEST_F(PersistentModifyColumnFamiliesRecoveryTest,
   ASSERT_STATUS_OK(maybe_loaded);
   auto loaded_table = maybe_loaded.value();
 
-  ASSERT_STATUS_OK(
-      HasPersistentCell(loaded_table, "fam_a", "row1", "col1", 1000, "value_a"));
+  ASSERT_STATUS_OK(HasPersistentCell(loaded_table, "fam_a", "row1", "col1",
+                                     1000, "value_a"));
   auto utils = std::static_pointer_cast<PersistentTableOperations>(
       loaded_table->GetUtilities());
   EXPECT_EQ(utils->find("fam_b"), utils->end());

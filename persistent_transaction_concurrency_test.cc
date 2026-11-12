@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/status.h"
+#include "google/cloud/testing_util/status_matchers.h"
 #include "test_util.h"
 #include <google/bigtable/v2/bigtable.pb.h>
 #include <gtest/gtest.h>

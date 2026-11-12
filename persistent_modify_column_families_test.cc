@@ -49,8 +49,7 @@ class PersistentModifyColumnFamiliesTest : public ::testing::Test {
     return CreateTable(kTableName, cfs, true);
   }
 
-  google::bigtable::admin::v2::ModifyColumnFamiliesRequest
-  MakeModifyRequest() {
+  google::bigtable::admin::v2::ModifyColumnFamiliesRequest MakeModifyRequest() {
     google::bigtable::admin::v2::ModifyColumnFamiliesRequest request;
     request.set_name(kTableName);
     return request;
@@ -61,7 +60,7 @@ TEST_F(PersistentModifyColumnFamiliesTest, CreateColumnFamily) {
   std::vector<std::string> initial_cfs = {};
   auto maybe_table = CreatePersistentTable(initial_cfs);
   ASSERT_STATUS_OK(maybe_table);
-  const auto& table = maybe_table.value();
+  auto const& table = maybe_table.value();
 
   auto request = MakeModifyRequest();
   auto* mod = request.add_modifications();
@@ -78,7 +77,7 @@ TEST_F(PersistentModifyColumnFamiliesTest, CreateMultipleColumnFamilies) {
   std::vector<std::string> initial_cfs = {"fam_initial"};
   auto maybe_table = CreatePersistentTable(initial_cfs);
   ASSERT_STATUS_OK(maybe_table);
-  const auto& table = maybe_table.value();
+  auto const& table = maybe_table.value();
 
   auto request = MakeModifyRequest();
   auto* mod1 = request.add_modifications();
@@ -104,7 +103,7 @@ TEST_F(PersistentModifyColumnFamiliesTest, DropColumnFamily) {
   std::vector<std::string> initial_cfs = {"fam_a", "fam_b", "fam_c"};
   auto maybe_table = CreatePersistentTable(initial_cfs);
   ASSERT_STATUS_OK(maybe_table);
-  const auto& table = maybe_table.value();
+  auto const& table = maybe_table.value();
 
   auto request = MakeModifyRequest();
   auto* mod = request.add_modifications();
@@ -135,7 +134,8 @@ TEST_F(PersistentModifyColumnFamiliesTest, DropNonExistentColumnFamilyFails) {
   EXPECT_EQ(StatusCode::kNotFound, result.status().code());
 }
 
-TEST_F(PersistentModifyColumnFamiliesTest, CreateAlreadyExistingColumnFamilyFails) {
+TEST_F(PersistentModifyColumnFamiliesTest,
+       CreateAlreadyExistingColumnFamilyFails) {
   std::vector<std::string> initial_cfs = {"fam_a"};
   auto maybe_table = CreatePersistentTable(initial_cfs);
   ASSERT_STATUS_OK(maybe_table);
@@ -160,7 +160,8 @@ TEST_F(PersistentModifyColumnFamiliesTest, UpdateColumnFamilyGcRule) {
   auto request = MakeModifyRequest();
   auto* mod = request.add_modifications();
   mod->set_id("fam_a");
-  mod->mutable_update()->mutable_gc_rule()->mutable_max_age()->set_seconds(3600);
+  mod->mutable_update()->mutable_gc_rule()->mutable_max_age()->set_seconds(
+      3600);
   google::protobuf::FieldMask* mask = mod->mutable_update_mask();
   mask->add_paths("gc_rule");
 
@@ -169,7 +170,9 @@ TEST_F(PersistentModifyColumnFamiliesTest, UpdateColumnFamilyGcRule) {
   EXPECT_EQ(1, result->column_families().size());
   ASSERT_TRUE(result->column_families().count("fam_a"));
   EXPECT_TRUE(result->column_families().at("fam_a").gc_rule().has_max_age());
-  EXPECT_EQ(3600, result->column_families().at("fam_a").gc_rule().max_age().seconds());
+  EXPECT_EQ(
+      3600,
+      result->column_families().at("fam_a").gc_rule().max_age().seconds());
 }
 
 TEST_F(PersistentModifyColumnFamiliesTest, UpdateNonExistentColumnFamilyFails) {
@@ -181,7 +184,8 @@ TEST_F(PersistentModifyColumnFamiliesTest, UpdateNonExistentColumnFamilyFails) {
   auto request = MakeModifyRequest();
   auto* mod = request.add_modifications();
   mod->set_id("nonexistent");
-  mod->mutable_update()->mutable_gc_rule()->mutable_max_age()->set_seconds(3600);
+  mod->mutable_update()->mutable_gc_rule()->mutable_max_age()->set_seconds(
+      3600);
   mod->mutable_update_mask()->add_paths("gc_rule");
 
   auto result = table->ModifyColumnFamilies(request);
@@ -255,8 +259,10 @@ TEST_F(PersistentModifyColumnFamiliesTest, CombinedCreateDropUpdate) {
   EXPECT_FALSE(result->column_families().count("fam_b"));
   EXPECT_TRUE(result->column_families().count("fam_c"));
   EXPECT_TRUE(result->column_families().count("fam_d"));
-  EXPECT_TRUE(result->column_families().at("fam_a").gc_rule().has_max_num_versions());
-  EXPECT_EQ(5, result->column_families().at("fam_a").gc_rule().max_num_versions());
+  EXPECT_TRUE(
+      result->column_families().at("fam_a").gc_rule().has_max_num_versions());
+  EXPECT_EQ(5,
+            result->column_families().at("fam_a").gc_rule().max_num_versions());
 }
 
 }  // namespace
