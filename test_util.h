@@ -28,6 +28,9 @@ namespace cloud {
 namespace bigtable {
 namespace emulator {
 
+/// The deadline tests pass to Table's data methods: none.
+Deadline const kNoDeadline = Deadline::max();
+
 struct SetCellParams {
   std::string column_family_name;
   std::string column_qualifier;

@@ -100,7 +100,7 @@ Status DeleteFromFamilies(
     delete_from_family_mutation->set_family_name(column_family);
   }
 
-  return table->MutateRow(mutation_request);
+  return table->MutateRow(mutation_request, kNoDeadline);
 }
 
 struct DeleteFromColumnParams {
@@ -127,7 +127,7 @@ Status DeleteFromColumns(
         param.timestamp_range);
   }
 
-  return table->MutateRow(mutation_request);
+  return table->MutateRow(mutation_request, kNoDeadline);
 }
 
 Status HasInMemoryColumn(
@@ -1509,7 +1509,7 @@ TEST(InMemoryTransactionRollback, DeleteFromRowBasicFunction) {
   auto* mutation_request_mutation = mutation_request.add_mutations();
   mutation_request_mutation->mutable_delete_from_row();
 
-  ASSERT_STATUS_OK(table->MutateRow(mutation_request));
+  ASSERT_STATUS_OK(table->MutateRow(mutation_request, kNoDeadline));
   ASSERT_EQ(false, HasInMemoryCell(table, column_family_name, row_key,
                                    column_qualifier, timestamp_micros, data)
                        .ok());
@@ -1562,7 +1562,7 @@ TEST(PersistentTransactionRollback, DeleteFromRowBasicFunction) {
   auto* mutation_request_mutation = mutation_request.add_mutations();
   mutation_request_mutation->mutable_delete_from_row();
 
-  ASSERT_STATUS_OK(table->MutateRow(mutation_request));
+  ASSERT_STATUS_OK(table->MutateRow(mutation_request, kNoDeadline));
   ASSERT_EQ(false, HasPersistentCell(table, column_family_name, row_key,
                                      column_qualifier, timestamp_micros, data)
                        .ok());
@@ -1612,7 +1612,7 @@ TEST(InMemoryTransactionRollback,
   // Should fail because `column_family' has not been provisioned for
   // aggregation. i.e. its value_type is not set all, in this case (it
   // would need to be set to `Aggregate'.
-  ASSERT_EQ(false, table->MutateRow(mutation_request).ok());
+  ASSERT_EQ(false, table->MutateRow(mutation_request, kNoDeadline).ok());
 }
 
 TEST(PersistentTransactionRollback,
@@ -1654,7 +1654,7 @@ TEST(PersistentTransactionRollback,
   // Should fail because `column_family' has not been provisioned for
   // aggregation. i.e. its value_type is not set all, in this case (it
   // would need to be set to `Aggregate'.
-  ASSERT_NE(Status(), table->MutateRow(mutation_request));
+  ASSERT_NE(Status(), table->MutateRow(mutation_request, kNoDeadline));
 
   std::filesystem::remove_all("/tmp/mutation_projects");
 }
@@ -1694,7 +1694,7 @@ TEST(InMemoryTransactionRollback, AddToCellTestSum) {
   auto* mutable_input = add_to_cell_mutation->mutable_input();
   mutable_input->set_int_value(100);
 
-  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
   ASSERT_EQ(true,
             HasInMemoryCell(
                 table, column_family_name, row_key, column_qualifier,
@@ -1704,7 +1704,7 @@ TEST(InMemoryTransactionRollback, AddToCellTestSum) {
 
   // Try and add 200
   mutable_input->set_int_value(200);
-  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
   ASSERT_EQ(true,
             HasInMemoryCell(
                 table, column_family_name, row_key, column_qualifier,
@@ -1714,7 +1714,7 @@ TEST(InMemoryTransactionRollback, AddToCellTestSum) {
 
   // Try and subtract 50
   mutable_input->set_int_value(-50);
-  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
   ASSERT_EQ(true,
             HasInMemoryCell(
                 table, column_family_name, row_key, column_qualifier,
@@ -1758,7 +1758,7 @@ TEST(PersistentTransactionRollback, AddToCellTestSum) {
   auto* mutable_input = add_to_cell_mutation->mutable_input();
   mutable_input->set_int_value(100);
 
-  ASSERT_EQ(Status(), table->MutateRow(mutation_request));
+  ASSERT_EQ(Status(), table->MutateRow(mutation_request, kNoDeadline));
   ASSERT_EQ(Status(),
             HasPersistentCell(
                 table, column_family_name, row_key, column_qualifier,
@@ -1767,7 +1767,7 @@ TEST(PersistentTransactionRollback, AddToCellTestSum) {
 
   // Try and add 200
   mutable_input->set_int_value(200);
-  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
   ASSERT_EQ(Status(),
             HasPersistentCell(
                 table, column_family_name, row_key, column_qualifier,
@@ -1776,7 +1776,7 @@ TEST(PersistentTransactionRollback, AddToCellTestSum) {
 
   // Try and subtract 50
   mutable_input->set_int_value(-50);
-  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
   ASSERT_EQ(Status(),
             HasPersistentCell(
                 table, column_family_name, row_key, column_qualifier,
@@ -1821,7 +1821,7 @@ TEST(InMemoryTransactionRollback, AddToCellTestMax) {
   auto* mutable_input = add_to_cell_mutation->mutable_input();
   mutable_input->set_int_value(100);
 
-  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
   ASSERT_EQ(Status(),
             HasInMemoryCell(
                 table, column_family_name, row_key, column_qualifier,
@@ -1829,7 +1829,7 @@ TEST(InMemoryTransactionRollback, AddToCellTestMax) {
                 google::cloud::internal::EncodeBigEndian<std::int64_t>(100)));
 
   mutable_input->set_int_value(200);
-  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
   ASSERT_EQ(Status(),
             HasInMemoryCell(
                 table, column_family_name, row_key, column_qualifier,
@@ -1872,7 +1872,7 @@ TEST(PersistentTransactionRollback, AddToCellTestMax) {
   auto* mutable_input = add_to_cell_mutation->mutable_input();
   mutable_input->set_int_value(100);
 
-  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
   ASSERT_EQ(Status(),
             HasPersistentCell(
                 table, column_family_name, row_key, column_qualifier,
@@ -1880,7 +1880,7 @@ TEST(PersistentTransactionRollback, AddToCellTestMax) {
                 google::cloud::internal::EncodeBigEndian<std::int64_t>(100)));
 
   mutable_input->set_int_value(200);
-  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
   ASSERT_EQ(Status(),
             HasPersistentCell(
                 table, column_family_name, row_key, column_qualifier,
@@ -1925,7 +1925,7 @@ TEST(InMemoryTransactionRollback, AddToCellTestMin) {
   auto* mutable_input = add_to_cell_mutation->mutable_input();
   mutable_input->set_int_value(100);
 
-  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
   ASSERT_EQ(true,
             HasInMemoryCell(
                 table, column_family_name, row_key, column_qualifier,
@@ -1934,7 +1934,7 @@ TEST(InMemoryTransactionRollback, AddToCellTestMin) {
                 .ok());
 
   mutable_input->set_int_value(50);
-  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
   ASSERT_EQ(true,
             HasInMemoryCell(
                 table, column_family_name, row_key, column_qualifier,
@@ -1978,7 +1978,7 @@ TEST(PersistentTransactionRollback, AddToCellTestMin) {
   auto* mutable_input = add_to_cell_mutation->mutable_input();
   mutable_input->set_int_value(100);
 
-  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
   ASSERT_EQ(Status(),
             HasPersistentCell(
                 table, column_family_name, row_key, column_qualifier,
@@ -1986,7 +1986,7 @@ TEST(PersistentTransactionRollback, AddToCellTestMin) {
                 google::cloud::internal::EncodeBigEndian<std::int64_t>(100)));
 
   mutable_input->set_int_value(50);
-  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
   ASSERT_EQ(Status(),
             HasPersistentCell(
                 table, column_family_name, row_key, column_qualifier,
@@ -2033,7 +2033,7 @@ TEST(InMemoryReadModifyWrite, Unsetcase) {
       std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::system_clock::now().time_since_epoch());
 
-  auto maybe_response = table->ReadModifyWriteRow(request);
+  auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
   ASSERT_STATUS_OK(maybe_response);
 
   auto& response = maybe_response.value();
@@ -2114,7 +2114,7 @@ TEST(PersistentReadModifyWrite, Unsetcase) {
       std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::system_clock::now().time_since_epoch());
 
-  auto maybe_response = table->ReadModifyWriteRow(request);
+  auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
   ASSERT_STATUS_OK(maybe_response);
 
   auto& response = maybe_response.value();
@@ -2226,7 +2226,7 @@ TEST(InMemoryReadModifyWrite, SetAndNewerTimestampCase) {
   google::bigtable::v2::ReadModifyWriteRowRequest request;
   ASSERT_TRUE(TextFormat::ParseFromString(kRMWText, &request));
 
-  auto maybe_response = table->ReadModifyWriteRow(request);
+  auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
   ASSERT_STATUS_OK(maybe_response);
 
   auto& response = maybe_response.value();
@@ -2323,7 +2323,7 @@ TEST(PersistentReadModifyWrite, SetAndNewerTimestampCase) {
   google::bigtable::v2::ReadModifyWriteRowRequest request;
   ASSERT_TRUE(TextFormat::ParseFromString(kRMWText, &request));
 
-  auto maybe_response = table->ReadModifyWriteRow(request);
+  auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
   ASSERT_STATUS_OK(maybe_response);
 
   auto& response = maybe_response.value();
@@ -2430,7 +2430,7 @@ TEST(InMemoryReadModifyWrite, SetAndOlderTimestampCase) {
           .count() *
       1000;
 
-  auto maybe_response = table->ReadModifyWriteRow(request);
+  auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
   ASSERT_STATUS_OK(maybe_response);
 
   auto& response = maybe_response.value();
@@ -2540,7 +2540,7 @@ TEST(PersistentReadModifyWrite, SetAndOlderTimestampCase) {
           .count() *
       1000;
 
-  auto maybe_response = table->ReadModifyWriteRow(request);
+  auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
   ASSERT_STATUS_OK(maybe_response);
 
   auto& response = maybe_response.value();
@@ -2644,7 +2644,7 @@ TEST(InMemoryReadModifyWrite, RollbackNewerTimestamp) {
   google::bigtable::v2::ReadModifyWriteRowRequest request;
   ASSERT_TRUE(TextFormat::ParseFromString(kRMWText, &request));
 
-  auto maybe_response = table->ReadModifyWriteRow(request);
+  auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
   ASSERT_EQ(false, maybe_response.ok());
 
   ASSERT_STATUS_OK(HasInMemoryCell(table, "column_family", "0", "column_1",
@@ -2704,7 +2704,7 @@ TEST(PersistentReadModifyWrite, RollbackNewerTimestamp) {
   google::bigtable::v2::ReadModifyWriteRowRequest request;
   ASSERT_TRUE(TextFormat::ParseFromString(kRMWText, &request));
 
-  auto maybe_response = table->ReadModifyWriteRow(request);
+  auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
   ASSERT_EQ(false, maybe_response.ok());
 
   ASSERT_STATUS_OK(HasPersistentCell(table, "column_family", "0", "column_1",
@@ -2767,7 +2767,7 @@ TEST(InMemoryReadModifyWrite, RollbackOlderTimestamp) {
   google::bigtable::v2::ReadModifyWriteRowRequest request;
   ASSERT_TRUE(TextFormat::ParseFromString(kRMWText, &request));
 
-  auto maybe_response = table->ReadModifyWriteRow(request);
+  auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
   ASSERT_EQ(false, maybe_response.ok());
 
   ASSERT_STATUS_OK(HasInMemoryCell(table, "column_family", "0", "column_1",
@@ -2826,7 +2826,7 @@ TEST(PersistentReadModifyWrite, RollbackOlderTimestamp) {
   google::bigtable::v2::ReadModifyWriteRowRequest request;
   ASSERT_TRUE(TextFormat::ParseFromString(kRMWText, &request));
 
-  auto maybe_response = table->ReadModifyWriteRow(request);
+  auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
   ASSERT_EQ(false, maybe_response.ok());
 
   ASSERT_STATUS_OK(HasPersistentCell(table, "column_family", "0", "column_1",
@@ -2870,7 +2870,7 @@ TEST(MutationTimestampGranularity, NonMillisecondTimestampsRejected) {
   add_to_cell->mutable_column_qualifier()->set_raw_value(column_qualifier);
   add_to_cell->mutable_timestamp()->set_raw_timestamp_micros(timestamp_micros);
   add_to_cell->mutable_input()->set_int_value(100);
-  EXPECT_THAT(table->MutateRow(add_to_cell_request),
+  EXPECT_THAT(table->MutateRow(add_to_cell_request, kNoDeadline),
               StatusIs(StatusCode::kInvalidArgument));
   EXPECT_FALSE(HasInMemoryRow(table, aggregate_family, row_key).ok());
 }
@@ -2899,7 +2899,7 @@ TEST(MutationTimestampGranularity, AddToCellMinusOneAccepted) {
   add_to_cell->mutable_column_qualifier()->set_raw_value(column_qualifier);
   add_to_cell->mutable_timestamp()->set_raw_timestamp_micros(-1);
   add_to_cell->mutable_input()->set_int_value(100);
-  EXPECT_STATUS_OK(table->MutateRow(request));
+  EXPECT_STATUS_OK(table->MutateRow(request, kNoDeadline));
   EXPECT_STATUS_OK(HasInMemoryRow(table, aggregate_family, row_key));
 }
 

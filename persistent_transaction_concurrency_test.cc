@@ -70,11 +70,11 @@ TEST(PersistentTransactionConcurrency, ConcurrentSetCellSameRow) {
 
   std::thread t1([&] {
     start_future.wait();
-    res1_promise.set_value(table->MutateRow(req1));
+    res1_promise.set_value(table->MutateRow(req1, kNoDeadline));
   });
   std::thread t2([&] {
     start_future.wait();
-    res2_promise.set_value(table->MutateRow(req2));
+    res2_promise.set_value(table->MutateRow(req2, kNoDeadline));
   });
 
   start_signal.set_value();
@@ -135,11 +135,11 @@ TEST(PersistentTransactionConcurrency, ConcurrentSetAndDeleteSameRow) {
 
   std::thread t1([&] {
     start_future.wait();
-    set_promise.set_value(table->MutateRow(set_req));
+    set_promise.set_value(table->MutateRow(set_req, kNoDeadline));
   });
   std::thread t2([&] {
     start_future.wait();
-    del_promise.set_value(table->MutateRow(del_req));
+    del_promise.set_value(table->MutateRow(del_req, kNoDeadline));
   });
 
   start_signal.set_value();
@@ -203,11 +203,11 @@ TEST(PersistentTransactionConcurrency, ConcurrentIndependentColumns) {
 
   std::thread t1([&] {
     start_future.wait();
-    a_promise.set_value(table->MutateRow(req_a));
+    a_promise.set_value(table->MutateRow(req_a, kNoDeadline));
   });
   std::thread t2([&] {
     start_future.wait();
-    b_promise.set_value(table->MutateRow(req_b));
+    b_promise.set_value(table->MutateRow(req_b, kNoDeadline));
   });
 
   start_signal.set_value();

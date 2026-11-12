@@ -53,15 +53,15 @@ class EmulatorService final : public btproto::Bigtable::Service {
       : cluster_(std::move(cluster)) {}
 
   grpc::Status ReadRows(
-      grpc::ServerContext* /* context */,
-      btproto::ReadRowsRequest const* request,
+      grpc::ServerContext* context, btproto::ReadRowsRequest const* request,
       grpc::ServerWriter<btproto::ReadRowsResponse>* writer) override {
     auto maybe_table = cluster_->FindTable(request->table_name());
     if (!maybe_table) {
       return ToGrpcStatus(maybe_table.status());
     }
     RowStreamer row_streamer(*writer);
-    return ToGrpcStatus((*maybe_table)->ReadRows(*request, row_streamer));
+    return ToGrpcStatus(
+        (*maybe_table)->ReadRows(*request, row_streamer, *context));
   }
 
   grpc::Status SampleRowKeys(
@@ -78,54 +78,30 @@ class EmulatorService final : public btproto::Bigtable::Service {
     return ToGrpcStatus(table->SampleRowKeys(writer));
   }
 
-  grpc::Status MutateRow(grpc::ServerContext* /* context */,
+  grpc::Status MutateRow(grpc::ServerContext* context,
                          btproto::MutateRowRequest const* request,
                          btproto::MutateRowResponse* /* response */) override {
     auto maybe_table = cluster_->FindTable(request->table_name());
     if (!maybe_table) {
       return ToGrpcStatus(maybe_table.status());
     }
-    return ToGrpcStatus((*maybe_table)->MutateRow(*request));
+    return ToGrpcStatus(
+        (*maybe_table)->MutateRow(*request, context->deadline()));
   }
 
   grpc::Status MutateRows(
-      grpc::ServerContext* /* context */,
-      btproto::MutateRowsRequest const* request,
+      grpc::ServerContext* context, btproto::MutateRowsRequest const* request,
       grpc::ServerWriter<btproto::MutateRowsResponse>* writer) override {
     auto maybe_table = cluster_->FindTable(request->table_name());
     if (!maybe_table) {
       return ToGrpcStatus(maybe_table.status());
     }
-
-    int64_t index = 0;
-    google::bigtable::v2::MutateRowsResponse response;
-
-    for (auto const& entry : request->entries()) {
-      response.Clear();
-
-      auto status = (*maybe_table)
-                        ->DoMutationsWithPossibleRollbackLocked(
-                            entry.row_key(), entry.mutations());
-
-      auto* response_entry = response.add_entries();
-      response_entry->set_index(index++);
-      auto* s = response_entry->mutable_status();
-      *s = ToGoogleRPCStatus(status);
-
-      if (index == request->entries_size()) {
-        auto opts = grpc::WriteOptions();
-        opts.set_last_message();
-        writer->WriteLast(response, opts);
-      } else {
-        writer->Write(response);
-      }
-    }
-
-    return grpc::Status::OK;
+    return ToGrpcStatus(
+        (*maybe_table)->MutateRows(*request, writer, context->deadline()));
   }
 
   grpc::Status CheckAndMutateRow(
-      grpc::ServerContext* /* context */,
+      grpc::ServerContext* context,
       btproto::CheckAndMutateRowRequest const* request,
       btproto::CheckAndMutateRowResponse* response) override {
     auto maybe_table = cluster_->FindTable(request->table_name());
@@ -133,7 +109,8 @@ class EmulatorService final : public btproto::Bigtable::Service {
       return ToGrpcStatus(maybe_table.status());
     }
 
-    auto maybe_response = (*maybe_table)->CheckAndMutateRow(*request);
+    auto maybe_response =
+        (*maybe_table)->CheckAndMutateRow(*request, context->deadline());
     if (!maybe_response.ok()) {
       return ToGrpcStatus(maybe_response.status());
     }
@@ -151,7 +128,7 @@ class EmulatorService final : public btproto::Bigtable::Service {
   }
 
   grpc::Status ReadModifyWriteRow(
-      grpc::ServerContext* /* context */,
+      grpc::ServerContext* context,
       btproto::ReadModifyWriteRowRequest const* request,
       btproto::ReadModifyWriteRowResponse* response) override {
     auto maybe_table = cluster_->FindTable(request->table_name());
@@ -159,7 +136,8 @@ class EmulatorService final : public btproto::Bigtable::Service {
       return ToGrpcStatus(maybe_table.status());
     }
 
-    auto maybe_response = (*maybe_table)->ReadModifyWriteRow(*request);
+    auto maybe_response =
+        (*maybe_table)->ReadModifyWriteRow(*request, context->deadline());
     if (!maybe_response) {
       return ToGrpcStatus(maybe_response.status());
     }

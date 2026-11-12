@@ -47,7 +47,7 @@ Status SetCells(
     set_cell_mutation->set_value(m.data);
   }
 
-  return table->MutateRow(mutation_request);
+  return table->MutateRow(mutation_request, kNoDeadline);
 }
 
 ::google::bigtable::admin::v2::Table CreateSchema(

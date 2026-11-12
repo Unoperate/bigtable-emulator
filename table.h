@@ -25,6 +25,7 @@
 #include <google/bigtable/v2/bigtable.pb.h>
 #include <google/bigtable/v2/data.pb.h>
 #include <google/protobuf/field_mask.pb.h>
+#include <grpcpp/server_context.h>
 #include <grpcpp/support/sync_stream.h>
 #include <memory>
 #include <string>
@@ -57,22 +58,31 @@ class Table {
 
   bool IsDeleteProtected() const;
 
+  // ---- Data API. `deadline` is the request's deadline; it is passed to the
+  // backend, which does not use it yet.
   StatusOr<google::bigtable::v2::CheckAndMutateRowResponse> CheckAndMutateRow(
-      google::bigtable::v2::CheckAndMutateRowRequest const& request);
+      google::bigtable::v2::CheckAndMutateRowRequest const& request,
+      Deadline deadline);
 
-  Status MutateRow(google::bigtable::v2::MutateRowRequest const& request);
+  Status MutateRow(google::bigtable::v2::MutateRowRequest const& request,
+                   Deadline deadline);
 
-  Status DoMutationsWithPossibleRollbackLocked(
-      std::string const& row_key,
-      google::protobuf::RepeatedPtrField<google::bigtable::v2::Mutation> const&
-          mutations);
+  /// Applies each entry as its own row operation and streams one status per
+  /// entry.
+  Status MutateRows(
+      google::bigtable::v2::MutateRowsRequest const& request,
+      grpc::ServerWriter<google::bigtable::v2::MutateRowsResponse>* writer,
+      Deadline deadline);
 
+  /// `context` is not used yet.
   Status ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
-                  RowStreamer& row_streamer) const;
+                  RowStreamer& row_streamer,
+                  grpc::ServerContext const& context) const;
 
   StatusOr<::google::bigtable::v2::ReadModifyWriteRowResponse>
   ReadModifyWriteRow(
-      google::bigtable::v2::ReadModifyWriteRowRequest const& request);
+      google::bigtable::v2::ReadModifyWriteRowRequest const& request,
+      Deadline deadline);
 
   Status SampleRowKeys(
       grpc::ServerWriter<google::bigtable::v2::SampleRowKeysResponse>* writer)
@@ -108,7 +118,8 @@ class Table {
   Status DoMutationsWithPossibleRollback(
       std::string const& row_key,
       google::protobuf::RepeatedPtrField<google::bigtable::v2::Mutation> const&
-          mutations);
+          mutations,
+      Deadline deadline);
 
   /// Writer-preferring. Data operations take it shared if
   /// `utilities_->AllowsConcurrentDataOperations()`, exclusive otherwise;

@@ -70,7 +70,8 @@ TEST(InMemoryConditionalMutations, TestTrueMutations) {
   cond_mut_with_pass_all.mutable_false_mutations()->Assign(
       false_mutations.begin(), false_mutations.end());
 
-  auto status_or = table->CheckAndMutateRow(cond_mut_with_pass_all);
+  auto status_or =
+      table->CheckAndMutateRow(cond_mut_with_pass_all, kNoDeadline);
   ASSERT_STATUS_OK(status_or);
 
   // pass_all_filter means that true_mutation should have succeeded,
@@ -129,7 +130,8 @@ TEST(InMemoryConditionalMutations, RejectInvalidRequest) {
   cond_mutation_no_row_key.mutable_false_mutations()->Assign(
       false_mutations.begin(), false_mutations.end());
 
-  auto status_or = table->CheckAndMutateRow(cond_mutation_no_row_key);
+  auto status_or =
+      table->CheckAndMutateRow(cond_mutation_no_row_key, kNoDeadline);
   ASSERT_EQ(false, status_or.ok());
 
   // Will be configured so that both true_mutations and
@@ -137,7 +139,9 @@ TEST(InMemoryConditionalMutations, RejectInvalidRequest) {
   google::bigtable::v2::CheckAndMutateRowRequest cond_mutation_no_mutations;
   cond_mutation_no_mutations.set_row_key(row_key);
   cond_mutation_no_row_key.set_table_name(table_name);
-  ASSERT_EQ(false, table->CheckAndMutateRow(cond_mutation_no_mutations).ok());
+  ASSERT_EQ(
+      false,
+      table->CheckAndMutateRow(cond_mutation_no_mutations, kNoDeadline).ok());
 }
 
 TEST(PersistentConditionalMutations, TestTrueMutations) {
@@ -191,7 +195,8 @@ TEST(PersistentConditionalMutations, TestTrueMutations) {
   cond_mut_with_pass_all.mutable_false_mutations()->Assign(
       false_mutations.begin(), false_mutations.end());
 
-  auto status_or = table->CheckAndMutateRow(cond_mut_with_pass_all);
+  auto status_or =
+      table->CheckAndMutateRow(cond_mut_with_pass_all, kNoDeadline);
   ASSERT_STATUS_OK(status_or);
 
   // pass_all_filter means that true_mutation should have succeeded,
@@ -253,7 +258,8 @@ TEST(PersistentConditionalMutations, RejectInvalidRequest) {
   cond_mutation_no_row_key.mutable_false_mutations()->Assign(
       false_mutations.begin(), false_mutations.end());
 
-  auto status_or = table->CheckAndMutateRow(cond_mutation_no_row_key);
+  auto status_or =
+      table->CheckAndMutateRow(cond_mutation_no_row_key, kNoDeadline);
   ASSERT_EQ(false, status_or.ok());
 
   // Will be configured so that both true_mutations and
@@ -261,7 +267,9 @@ TEST(PersistentConditionalMutations, RejectInvalidRequest) {
   google::bigtable::v2::CheckAndMutateRowRequest cond_mutation_no_mutations;
   cond_mutation_no_mutations.set_row_key(row_key);
   cond_mutation_no_row_key.set_table_name(table_name);
-  ASSERT_EQ(false, table->CheckAndMutateRow(cond_mutation_no_mutations).ok());
+  ASSERT_EQ(
+      false,
+      table->CheckAndMutateRow(cond_mutation_no_mutations, kNoDeadline).ok());
 
   std::filesystem::remove_all("/tmp/conditional_projects");
 }

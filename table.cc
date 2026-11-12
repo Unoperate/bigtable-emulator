@@ -26,11 +26,13 @@
 #include "google/protobuf/util/field_mask_util.h"
 #include "range_set.h"
 #include "row_streamer.h"
+#include "to_grpc_status.h"
 #include <google/bigtable/admin/v2/bigtable_table_admin.pb.h>
 #include <google/bigtable/admin/v2/table.pb.h>
 #include <google/bigtable/v2/bigtable.pb.h>
 #include <google/bigtable/v2/data.pb.h>
 #include <google/protobuf/field_mask.pb.h>
+#include <grpcpp/server_context.h>
 #include <grpcpp/support/sync_stream.h>
 #include <chrono>
 #include <cmath>
@@ -126,14 +128,6 @@ google::bigtable::admin::v2::Table Table::GetSchema() const {
 void Table::MarkForDeletion() {
   absl::WriterMutexLock lock(&mu_);
   utilities_->Close();
-}
-
-Status Table::DoMutationsWithPossibleRollbackLocked(
-    std::string const& row_key,
-    google::protobuf::RepeatedPtrField<google::bigtable::v2::Mutation> const&
-        mutations) {
-  DataLock lock(mu_, *utilities_);
-  return DoMutationsWithPossibleRollback(row_key, mutations);
 }
 
 Status Table::PrepareSchema() {
@@ -284,11 +278,46 @@ Status Table::Update(google::bigtable::admin::v2::Table const& new_schema,
   return Status();
 }
 
-Status Table::MutateRow(google::bigtable::v2::MutateRowRequest const& request) {
+Status Table::MutateRow(google::bigtable::v2::MutateRowRequest const& request,
+                        Deadline deadline) {
   DataLock lock(mu_, *utilities_);
 
-  return DoMutationsWithPossibleRollback(request.row_key(),
-                                         request.mutations());
+  return DoMutationsWithPossibleRollback(request.row_key(), request.mutations(),
+                                         deadline);
+}
+
+Status Table::MutateRows(
+    google::bigtable::v2::MutateRowsRequest const& request,
+    grpc::ServerWriter<google::bigtable::v2::MutateRowsResponse>* writer,
+    Deadline deadline) {
+  int64_t index = 0;
+  google::bigtable::v2::MutateRowsResponse response;
+
+  for (auto const& entry : request.entries()) {
+    response.Clear();
+
+    Status status;
+    {
+      DataLock lock(mu_, *utilities_);
+      status = DoMutationsWithPossibleRollback(entry.row_key(),
+                                               entry.mutations(), deadline);
+    }
+
+    auto* response_entry = response.add_entries();
+    response_entry->set_index(index++);
+    auto* s = response_entry->mutable_status();
+    *s = ToGoogleRPCStatus(status);
+
+    if (index == request.entries_size()) {
+      auto opts = grpc::WriteOptions();
+      opts.set_last_message();
+      writer->WriteLast(response, opts);
+    } else {
+      writer->Write(response);
+    }
+  }
+
+  return Status();
 }
 
 StatusOr<std::shared_ptr<Table>> Table::Load(std::string const& table_name,
@@ -299,10 +328,6 @@ StatusOr<std::shared_ptr<Table>> Table::Load(std::string const& table_name,
 }
 
 namespace {
-
-// TODO(prawilny): pass the request's deadline once Table's data methods take
-// one.
-Deadline const kNoDeadline = Deadline::max();
 
 /// Applies `mutations` to `row_transaction` in order and stops at the first
 /// failure. Does not commit.
@@ -411,12 +436,11 @@ Status ApplyMutations(
 
 }  // anonymous namespace
 
-// TODO(prawilny): name it well - the persistent implementation should do N
-// transactions.
 Status Table::DoMutationsWithPossibleRollback(
     std::string const& row_key,
     google::protobuf::RepeatedPtrField<google::bigtable::v2::Mutation> const&
-        mutations) {
+        mutations,
+    Deadline deadline) {
   if (row_key.size() > kMaxRowLen) {
     return InvalidArgumentError(
         "The row_key is longer than 4KiB",
@@ -424,8 +448,7 @@ Status Table::DoMutationsWithPossibleRollback(
                                       absl::StrFormat("%zu", row_key.size())));
   }
 
-  auto maybe_row_transaction =
-      utilities_->NewRowTransaction(row_key, kNoDeadline);
+  auto maybe_row_transaction = utilities_->NewRowTransaction(row_key, deadline);
   if (!maybe_row_transaction) {
     return maybe_row_transaction.status();
   }
@@ -444,7 +467,8 @@ Status Table::DoMutationsWithPossibleRollback(
 
 StatusOr<google::bigtable::v2::CheckAndMutateRowResponse>
 Table::CheckAndMutateRow(
-    google::bigtable::v2::CheckAndMutateRowRequest const& request) {
+    google::bigtable::v2::CheckAndMutateRowRequest const& request,
+    Deadline deadline) {
   DataLock lock(mu_, *utilities_);
 
   auto const& row_key = request.row_key();
@@ -473,8 +497,7 @@ Table::CheckAndMutateRow(
                                       request.DebugString()));
   }
 
-  auto maybe_row_transaction =
-      utilities_->NewRowTransaction(row_key, kNoDeadline);
+  auto maybe_row_transaction = utilities_->NewRowTransaction(row_key, deadline);
   if (!maybe_row_transaction) {
     return maybe_row_transaction.status();
   }
@@ -509,7 +532,8 @@ Table::CheckAndMutateRow(
 }
 
 Status Table::ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
-                       RowStreamer& row_streamer) const {
+                       RowStreamer& row_streamer,
+                       grpc::ServerContext const& /*context*/) const {
   std::shared_ptr<StringRangeSet> row_set;
   // We need to check that, not only do we have rows, but that it is
   // not empty (i.e. at least one of row_range or rows is specified).
@@ -612,7 +636,8 @@ Status Table::DropRowRange(
 
 StatusOr<::google::bigtable::v2::ReadModifyWriteRowResponse>
 Table::ReadModifyWriteRow(
-    google::bigtable::v2::ReadModifyWriteRowRequest const& request) {
+    google::bigtable::v2::ReadModifyWriteRowRequest const& request,
+    Deadline deadline) {
   if (request.row_key().size() > kMaxRowLen) {
     return InvalidArgumentError(
         "The row_key is longer than 4KiB",
@@ -623,7 +648,7 @@ Table::ReadModifyWriteRow(
   DataLock lock(mu_, *utilities_);
 
   auto maybe_row_transaction =
-      utilities_->NewRowTransaction(request.row_key(), kNoDeadline);
+      utilities_->NewRowTransaction(request.row_key(), deadline);
   if (!maybe_row_transaction) {
     return maybe_row_transaction.status();
   }
