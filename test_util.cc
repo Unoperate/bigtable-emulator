@@ -2,8 +2,10 @@
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "backend/in_memory/in_memory_backend.h"
+#include "backend/in_memory/in_memory_column_family.h"
+#include "backend/persistent/key_coder.h"
 #include "backend/persistent/persistent_backend.h"
-#include "key_coder.h"
+#include "backend/persistent/persistent_column_family.h"
 #include "table.h"
 #include <google/bigtable/admin/v2/table.pb.h>
 #include <google/bigtable/v2/bigtable.pb.h>

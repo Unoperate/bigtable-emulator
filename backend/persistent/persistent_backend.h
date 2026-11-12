@@ -18,6 +18,7 @@
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/types/optional.h"
+#include "backend/persistent/persistent_column_family.h"
 #include "backend/table_operations.h"
 #include "column_family.h"
 #include "filter.h"

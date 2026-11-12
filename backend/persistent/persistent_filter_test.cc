@@ -1,5 +1,6 @@
 #include "google/cloud/testing_util/chrono_literals.h"
 #include "google/cloud/testing_util/status_matchers.h"
+#include "backend/persistent/persistent_column_family.h"
 #include "filtered_map.h"
 #include "re2/re2.h"
 #include "test_util.h"

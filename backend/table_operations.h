@@ -19,6 +19,7 @@
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/types/optional.h"
+#include "backend/in_memory/in_memory_column_family.h"
 #include "column_family.h"
 #include "filter.h"
 #include "range_set.h"

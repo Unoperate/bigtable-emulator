@@ -18,6 +18,7 @@
 #include "google/cloud/status_or.h"
 #include "absl/strings/str_format.h"
 #include "absl/types/variant.h"
+#include "backend/in_memory/in_memory_column_family.h"
 #include "backend/table_operations.h"
 #include "column_family.h"
 #include "filter.h"

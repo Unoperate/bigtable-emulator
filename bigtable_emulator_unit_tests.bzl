@@ -13,14 +13,14 @@
 # limitations under the License.
 
 bigtable_emulator_unit_tests = [
-    "column_family_test.cc",
+    "backend/in_memory/in_memory_column_family_test.cc",
+    "backend/persistent/key_coder_test.cc",
+    "backend/persistent/persistent_filter_test.cc",
     "conditional_mutations_test.cc",
     "drop_row_range_test.cc",
     "filter_test.cc",
     "filtered_map_test.cc",
-    "key_coder_test.cc",
     "mutations_test.cc",
-    "persistent_filter_test.cc",
     "persistent_modify_column_families_test.cc",
     "persistent_transaction_concurrency_test.cc",
     "range_set_test.cc",

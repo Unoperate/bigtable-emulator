@@ -15,7 +15,11 @@
 
 bigtable_emulator_common_hdrs = [
     "backend/in_memory/in_memory_backend.h",
+    "backend/in_memory/in_memory_column_family.h",
+    "backend/persistent/key_coder.h",
     "backend/persistent/persistent_backend.h",
+    "backend/persistent/persistent_column_family.h",
+    "backend/persistent/redolog.h",
     "backend/table_operations.h",
     "bigtable_limits.h",
     "cell_view.h",
@@ -30,13 +34,15 @@ bigtable_emulator_common_hdrs = [
     "table.h",
     "test_util.h",
     "to_grpc_status.h",
-    "redolog.h",
-    "key_coder.h",
 ]
 
 bigtable_emulator_common_srcs = [
     "backend/in_memory/in_memory_backend.cc",
+    "backend/in_memory/in_memory_column_family.cc",
+    "backend/persistent/key_coder.cc",
     "backend/persistent/persistent_backend.cc",
+    "backend/persistent/persistent_column_family.cc",
+    "backend/persistent/redolog.cc",
     "backend/table_operations.cc",
     "cluster.cc",
     "column_family.cc",
@@ -48,6 +54,4 @@ bigtable_emulator_common_srcs = [
     "table.cc",
     "test_util.cc",
     "to_grpc_status.cc",
-    "redolog.cc",
-    "key_coder.cc",
 ]
