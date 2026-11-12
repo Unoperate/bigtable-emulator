@@ -210,6 +210,15 @@ class TableOperationsBase : public TableOperations {
   std::map<std::string, std::shared_ptr<CF>> column_families_;
 };
 
+/// Shared validation of AdminOperations::ModifyColumnFamilies(): applies the
+/// modifications of `request` to `schema` in order and returns the new schema,
+/// or the error of the first modification that cannot be applied. Does not
+/// check the value types of created families.
+StatusOr<google::bigtable::admin::v2::Table>
+ApplyModifyColumnFamiliesToSchemaOnly(
+    google::bigtable::admin::v2::ModifyColumnFamiliesRequest const& request,
+    google::bigtable::admin::v2::Table schema);
+
 /// Shared implementation of DataOperations::CreateCellStream(): merges the
 /// streams returned by `create_column_family_streams` (one per column family)
 /// into a FilteredTableStream and applies `filter` on top. Depending on

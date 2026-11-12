@@ -20,6 +20,7 @@
 #include "column_family.h"
 #include "filter.h"
 #include "filtered_table_stream.h"
+#include "google/protobuf/util/field_mask_util.h"
 #include "range_set.h"
 #include <google/bigtable/admin/v2/types.pb.h>
 #include <google/bigtable/v2/bigtable.pb.h>
@@ -103,6 +104,93 @@ Status ValidateAddToCellTransaction(
   }
 
   return Status();
+}
+
+StatusOr<google::bigtable::admin::v2::Table>
+ApplyModifyColumnFamiliesToSchemaOnly(
+    google::bigtable::admin::v2::ModifyColumnFamiliesRequest const& request,
+    google::bigtable::admin::v2::Table schema) {
+  for (auto const& modification : request.modifications()) {
+    if (modification.drop()) {
+      if (schema.deletion_protection()) {
+        return FailedPreconditionError(
+            "The table has deletion protection.",
+            GCP_ERROR_INFO().WithMetadata("modification",
+                                          modification.DebugString()));
+      }
+      if (schema.mutable_column_families()->erase(modification.id()) == 0) {
+        return NotFoundError("No such column family.",
+                             GCP_ERROR_INFO().WithMetadata(
+                                 "modification", modification.DebugString()));
+      }
+    } else if (modification.has_update()) {
+      auto& cfs = *schema.mutable_column_families();
+      auto cf_it = cfs.find(modification.id());
+      if (cf_it == cfs.end()) {
+        return NotFoundError("No such column family.",
+                             GCP_ERROR_INFO().WithMetadata(
+                                 "modification", modification.DebugString()));
+      }
+
+      using google::protobuf::util::FieldMaskUtil;
+
+      google::protobuf::FieldMask effective_mask;
+      if (modification.has_update_mask()) {
+        effective_mask = modification.update_mask();
+        if (!FieldMaskUtil::IsValidFieldMask<
+                google::bigtable::admin::v2::ColumnFamily>(effective_mask)) {
+          return InvalidArgumentError(
+              "Update mask is invalid.",
+              GCP_ERROR_INFO().WithMetadata("modification",
+                                            modification.DebugString()));
+        }
+      } else {
+        FieldMaskUtil::FromString("gc_rule", &effective_mask);
+        if (!FieldMaskUtil::IsValidFieldMask<
+                google::bigtable::admin::v2::ColumnFamily>(effective_mask)) {
+          return InternalError("Default update mask is invalid.",
+                               GCP_ERROR_INFO().WithMetadata(
+                                   "mask", effective_mask.DebugString()));
+        }
+      }
+
+      // Disallow the modification of the type of data stored in the
+      // column family (the aggregate type -- which is currently the
+      // only supported type -- can always be set during column family
+      // creation).
+      if (FieldMaskUtil::IsPathInFieldMask("value_type", effective_mask)) {
+        return InvalidArgumentError(
+            "The value_type cannot be changed after column family creation",
+            GCP_ERROR_INFO().WithMetadata("mask",
+                                          effective_mask.DebugString()));
+      }
+
+      FieldMaskUtil::MergeMessageTo(modification.update(), effective_mask,
+                                    FieldMaskUtil::MergeOptions(),
+                                    &(cf_it->second));
+    } else if (modification.has_create()) {
+      if (schema.column_families().find(modification.id()) !=
+          schema.column_families().end()) {
+        return AlreadyExistsError(
+            "Column family already exists.",
+            GCP_ERROR_INFO().WithMetadata("modification",
+                                          modification.DebugString()));
+      }
+      if (!schema.mutable_column_families()
+               ->emplace(modification.id(), modification.create())
+               .second) {
+        return InternalError("Column family with schema but no data.",
+                             GCP_ERROR_INFO().WithMetadata(
+                                 "modification", modification.DebugString()));
+      }
+    } else {
+      return UnimplementedError(
+          "Unsupported modification.",
+          GCP_ERROR_INFO().WithMetadata("modification",
+                                        modification.DebugString()));
+    }
+  }
+  return schema;
 }
 
 StatusOr<CellStream> CreateFilteredTableStream(

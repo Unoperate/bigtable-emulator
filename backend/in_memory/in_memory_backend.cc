@@ -136,69 +136,19 @@ StatusOr<google::bigtable::admin::v2::Table>
 InMemoryTableOperations::ModifyColumnFamilies(
     google::bigtable::admin::v2::ModifyColumnFamiliesRequest const& request,
     google::bigtable::admin::v2::Table schema) {
+  auto maybe_new_schema =
+      ApplyModifyColumnFamiliesToSchemaOnly(request, std::move(schema));
+  if (!maybe_new_schema) {
+    return maybe_new_schema.status();
+  }
+
+  // The request is valid; replay it on a copy of the column families, in
+  // order, so that a family dropped and created again starts empty. Updates
+  // change only the schema.
   auto new_column_families = column_families_;
   for (auto const& modification : request.modifications()) {
     if (modification.drop()) {
-      if (schema.deletion_protection()) {
-        return FailedPreconditionError(
-            "The table has deletion protection.",
-            GCP_ERROR_INFO().WithMetadata("modification",
-                                          modification.DebugString()));
-      }
-      if (new_column_families.erase(modification.id()) == 0) {
-        return NotFoundError("No such column family.",
-                             GCP_ERROR_INFO().WithMetadata(
-                                 "modification", modification.DebugString()));
-      }
-      if (schema.mutable_column_families()->erase(modification.id()) == 0) {
-        return InternalError("Column family with no schema.",
-                             GCP_ERROR_INFO().WithMetadata(
-                                 "modification", modification.DebugString()));
-      }
-    } else if (modification.has_update()) {
-      auto& cfs = *schema.mutable_column_families();
-      auto cf_it = cfs.find(modification.id());
-      if (cf_it == cfs.end()) {
-        return NotFoundError("No such column family.",
-                             GCP_ERROR_INFO().WithMetadata(
-                                 "modification", modification.DebugString()));
-      }
-
-      using google::protobuf::util::FieldMaskUtil;
-      google::protobuf::FieldMask effective_mask;
-      if (modification.has_update_mask()) {
-        effective_mask = modification.update_mask();
-        if (!FieldMaskUtil::IsValidFieldMask<
-                google::bigtable::admin::v2::ColumnFamily>(effective_mask)) {
-          return InvalidArgumentError(
-              "Update mask is invalid.",
-              GCP_ERROR_INFO().WithMetadata("modification",
-                                            modification.DebugString()));
-        }
-      } else {
-        FieldMaskUtil::FromString("gc_rule", &effective_mask);
-        if (!FieldMaskUtil::IsValidFieldMask<
-                google::bigtable::admin::v2::ColumnFamily>(effective_mask)) {
-          return InternalError("Default update mask is invalid.",
-                               GCP_ERROR_INFO().WithMetadata(
-                                   "mask", effective_mask.DebugString()));
-        }
-      }
-
-      // Disallow the modification of the type of data stored in the
-      // column family (the aggregate type -- which is currently the
-      // only supported type -- can always be set during column family
-      // creation).
-      if (FieldMaskUtil::IsPathInFieldMask("value_type", effective_mask)) {
-        return InvalidArgumentError(
-            "The value_type cannot be changed after column family creation",
-            GCP_ERROR_INFO().WithMetadata("mask",
-                                          effective_mask.DebugString()));
-      }
-
-      FieldMaskUtil::MergeMessageTo(modification.update(), effective_mask,
-                                    FieldMaskUtil::MergeOptions(),
-                                    &(cf_it->second));
+      new_column_families.erase(modification.id());
     } else if (modification.has_create()) {
       std::shared_ptr<InMemoryColumnFamily> cf;
       // Have we been asked to create an aggregate column family?
@@ -213,29 +163,12 @@ InMemoryTableOperations::ModifyColumnFamilies(
       } else {
         cf = std::make_shared<InMemoryColumnFamily>();
       }
-      if (!new_column_families.emplace(modification.id(), cf).second) {
-        return AlreadyExistsError(
-            "Column family already exists.",
-            GCP_ERROR_INFO().WithMetadata("modification",
-                                          modification.DebugString()));
-      }
-      if (!schema.mutable_column_families()
-               ->emplace(modification.id(), modification.create())
-               .second) {
-        return InternalError("Column family with schema but no data.",
-                             GCP_ERROR_INFO().WithMetadata(
-                                 "modification", modification.DebugString()));
-      }
-    } else {
-      return UnimplementedError(
-          "Unsupported modification.",
-          GCP_ERROR_INFO().WithMetadata("modification",
-                                        modification.DebugString()));
+      new_column_families.emplace(modification.id(), std::move(cf));
     }
   }
   // Defer destroying potentially large objects to after releasing the lock.
   column_families_.swap(new_column_families);
-  return schema;
+  return maybe_new_schema;
 }
 
 // NOLINTBEGIN(readability-convert-member-functions-to-static)
