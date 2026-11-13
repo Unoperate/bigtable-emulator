@@ -20,6 +20,7 @@
 #include "absl/strings/match.h"
 #include "absl/types/optional.h"
 #include "absl/types/variant.h"
+#include "backend/backend.h"
 #include "backend/in_memory/in_memory_column_family.h"
 #include "backend/table_operations.h"
 #include "column_family.h"
@@ -42,6 +43,19 @@ namespace google {
 namespace cloud {
 namespace bigtable {
 namespace emulator {
+
+class InMemoryBackend final : public Backend {
+ public:
+  StatusOr<std::vector<RestoredTable>> Restore() override {
+    return std::vector<RestoredTable>{};
+  }
+  StatusOr<std::unique_ptr<TableOperations>> CreateTable(
+      google::bigtable::admin::v2::Table const& schema) override;
+  /// Destroying `operations` frees the maps.
+  void DestroyTable(std::unique_ptr<TableOperations> /*operations*/) override {}
+  void StopBackgroundWork() override {}
+  Status Shutdown() override { return Status(); }
+};
 
 struct RestoreValue {
   InMemoryColumnFamily& column_family;

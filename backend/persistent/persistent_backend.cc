@@ -39,9 +39,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -66,6 +68,81 @@ std::shared_ptr<rocksdb::ColumnFamilyHandle> AdoptHandle(
 constexpr char kSchemaKey[] = "t_emulator:meta:schema_pb";
 
 }  // anonymous namespace
+
+StatusOr<std::unique_ptr<PersistentBackend>> PersistentBackend::Open(
+    BackendOptions const& options) {
+  return std::unique_ptr<PersistentBackend>(new PersistentBackend(options));
+}
+
+StatusOr<std::vector<RestoredTable>> PersistentBackend::Restore() {
+  std::vector<RestoredTable> res;
+  std::error_code ec;
+  std::filesystem::path root(options_.data_dir);
+  if (!std::filesystem::exists(root, ec)) return res;
+
+  for (auto it = std::filesystem::recursive_directory_iterator(
+           root, std::filesystem::directory_options::skip_permission_denied,
+           ec);
+       it != std::filesystem::recursive_directory_iterator();
+       it.increment(ec)) {
+    if (ec) {
+      ec.clear();
+      continue;
+    }
+    if (!it->is_directory(ec)) continue;
+
+    auto db_path = it->path();
+    auto current = db_path / "CURRENT";
+    if (!std::filesystem::exists(current, ec)) continue;
+
+    it.disable_recursion_pending();
+
+    auto table_name = db_path.lexically_relative(root).generic_string();
+    btadmin::Table schema;
+    schema.set_name(table_name);
+    auto maybe_operations =
+        PersistentTableOperations::OpenExisting(options_.data_dir, schema);
+    if (!maybe_operations) {
+      std::cerr << "Restore: failed to load table " << table_name << ": "
+                << maybe_operations.status() << "\n";
+      continue;
+    }
+
+    res.push_back(RestoredTable{std::move(table_name), std::move(schema),
+                                *std::move(maybe_operations)});
+  }
+  return res;
+}
+
+StatusOr<std::unique_ptr<TableOperations>> PersistentBackend::CreateTable(
+    btadmin::Table const& schema) {
+  auto schema_copy = schema;
+  return PersistentTableOperations::CreateNew(options_.data_dir, schema_copy);
+}
+
+void PersistentBackend::DestroyTable(
+    std::unique_ptr<TableOperations> operations) {
+  auto db_path =
+      std::filesystem::path(options_.data_dir) /
+      static_cast<PersistentTableOperations&>(*operations).table_name();
+
+  /**
+   * DestroyDB needs the RocksDB instance closed. Every column family, column
+   * family handle and live cell stream holds a shared_ptr to the
+   * TransactionDB, so close it explicitly before destroying.
+   */
+  operations->Close();
+  operations.reset();
+
+  rocksdb::Options options;
+  auto s = rocksdb::DestroyDB(db_path.string(), options);
+  std::error_code ec;
+  std::filesystem::remove_all(db_path, ec);
+  if (!s.ok()) {
+    std::cerr << "Failed to destroy table RocksDB at " << db_path.string()
+              << "; " << s.ToString() << "\n";
+  }
+}
 
 StatusOr<std::unique_ptr<TableOperations>> PersistentTableOperations::CreateNew(
     std::string const& data_root, google::bigtable::admin::v2::Table& schema) {

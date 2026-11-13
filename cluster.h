@@ -17,7 +17,7 @@
 
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
-#include "rocksdb/db.h"
+#include "backend/backend.h"
 #include "table.h"
 #include <google/bigtable/admin/v2/table.pb.h>
 #include <map>
@@ -39,8 +39,10 @@ namespace emulator {
  */
 class Cluster {
  public:
-  Cluster() = delete;
-  explicit Cluster(bool should_persist);
+  /// Restores the tables found by `backend`.
+  static StatusOr<std::shared_ptr<Cluster>> Create(
+      std::unique_ptr<Backend> backend);
+
   /**
    * Create a new table according to schema.
    *
@@ -108,7 +110,11 @@ class Cluster {
   StatusOr<std::shared_ptr<Table>> FindTable(std::string const& table_name);
 
  private:
-  void BootstrapTablesFromDisk(std::string const& table_path);
+  explicit Cluster(std::unique_ptr<Backend> backend)
+      : backend_(std::move(backend)) {}
+
+  /// Declared first, so that it is destroyed after the tables.
+  std::unique_ptr<Backend> const backend_;
 
   mutable std::mutex mu_;
 
@@ -121,10 +127,6 @@ class Cluster {
    * the shared pointer.
    */
   std::map<std::string, std::shared_ptr<Table>> table_by_name_;
-
-  bool should_persist_;
-  std::string data_root_ = "/tmp/";
-  std::set<std::string> loaded_tables_paths_;
 };
 
 }  // namespace emulator

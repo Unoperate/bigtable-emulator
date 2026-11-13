@@ -16,6 +16,7 @@
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/str_cat.h"
+#include "backend/backend.h"
 #include "cluster.h"
 #include "row_streamer.h"
 #include "to_grpc_status.h"
@@ -312,11 +313,35 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
 
 class DefaultEmulatorServer : public EmulatorServer {
  public:
+  static StatusOr<std::unique_ptr<DefaultEmulatorServer>> Create(
+      std::string const& host, std::uint16_t port, bool persist) {
+    BackendOptions options;
+    if (persist) {
+      options.data_dir = "/tmp/";
+    }
+    auto maybe_backend = Backend::Create(options);
+    if (!maybe_backend) {
+      return maybe_backend.status();
+    }
+    auto maybe_cluster = Cluster::Create(*std::move(maybe_backend));
+    if (!maybe_cluster) {
+      return maybe_cluster.status();
+    }
+    auto server = std::make_unique<DefaultEmulatorServer>(
+        host, port, *std::move(maybe_cluster));
+    if (!server->server_) {
+      return UnknownError("An unknown error occurred when starting server",
+                          GCP_ERROR_INFO()
+                              .WithMetadata("host", host)
+                              .WithMetadata("port", absl::StrCat("%d", port)));
+    }
+    return server;
+  }
+
   DefaultEmulatorServer(std::string const& host, std::uint16_t port,
-                        bool persist)
+                        std::shared_ptr<Cluster> cluster)
       : bound_port_(port),
-        should_persist_(persist),
-        cluster_(std::make_shared<Cluster>(persist)),
+        cluster_(std::move(cluster)),
         bt_service_(cluster_),
         table_service_(cluster_) {
     builder_.AddListeningPort(host + ":" + std::to_string(port),
@@ -329,11 +354,9 @@ class DefaultEmulatorServer : public EmulatorServer {
   int bound_port() override { return bound_port_; }
   void Shutdown() override { server_->Shutdown(); }
   void Wait() override { server_->Wait(); }
-  bool HasValidServer() { return static_cast<bool>(server_); }
 
  private:
   int bound_port_;
-  bool should_persist_;
   std::shared_ptr<Cluster> cluster_;
   EmulatorService bt_service_;
   EmulatorTableService table_service_;
@@ -343,16 +366,11 @@ class DefaultEmulatorServer : public EmulatorServer {
 
 StatusOr<std::unique_ptr<EmulatorServer>> CreateDefaultEmulatorServer(
     std::string const& host, std::uint16_t port, bool persist) {
-  auto* default_emulator_server =
-      new DefaultEmulatorServer(host, port, persist);
-  if (!default_emulator_server->HasValidServer()) {
-    return UnknownError("An unknown error occurred when starting server",
-                        GCP_ERROR_INFO()
-                            .WithMetadata("host", host)
-                            .WithMetadata("port", absl::StrCat("%d", port)));
+  auto maybe_server = DefaultEmulatorServer::Create(host, port, persist);
+  if (!maybe_server) {
+    return maybe_server.status();
   }
-
-  return std::unique_ptr<EmulatorServer>(default_emulator_server);
+  return std::unique_ptr<EmulatorServer>(*std::move(maybe_server));
 }
 
 }  // namespace emulator

@@ -38,15 +38,14 @@ namespace emulator {
 class InMemoryRowTransaction;
 class PersistentRowTransaction;
 
+/// Validates a new table's schema and fills in defaults.
+Status PrepareTableSchema(google::bigtable::admin::v2::Table& schema);
+
 /// Objects of this class represent Bigtable tables.
 class Table {
  public:
-  static StatusOr<std::shared_ptr<Table>> Create(
-      google::bigtable::admin::v2::Table schema, bool should_persist,
-      std::string const& data_root = "/tmp/");
-
-  static StatusOr<std::shared_ptr<Table>> Load(
-      std::string const& table_name, std::string const& data_root = "/tmp/");
+  Table(std::string name, google::bigtable::admin::v2::Table schema,
+        std::unique_ptr<TableOperations> operations);
 
   google::bigtable::admin::v2::Table GetSchema() const;
 
@@ -56,10 +55,11 @@ class Table {
   StatusOr<google::bigtable::admin::v2::Table> ModifyColumnFamilies(
       google::bigtable::admin::v2::ModifyColumnFamiliesRequest const& request);
 
-  bool IsDeleteProtected() const;
+  /// Checks deletion protection, commits the deletion and detaches the
+  /// storage, which the caller hands to Backend::DestroyTable().
+  StatusOr<std::unique_ptr<TableOperations>> Delete();
 
-  // ---- Data API. `deadline` is the request's deadline; it is passed to the
-  // backend, which does not use it yet.
+  // Data API.
   StatusOr<google::bigtable::v2::CheckAndMutateRowResponse> CheckAndMutateRow(
       google::bigtable::v2::CheckAndMutateRowRequest const& request,
       Deadline deadline);
@@ -67,14 +67,12 @@ class Table {
   Status MutateRow(google::bigtable::v2::MutateRowRequest const& request,
                    Deadline deadline);
 
-  /// Applies each entry as its own row operation and streams one status per
-  /// entry.
   Status MutateRows(
       google::bigtable::v2::MutateRowsRequest const& request,
       grpc::ServerWriter<google::bigtable::v2::MutateRowsResponse>* writer,
       Deadline deadline);
 
-  /// `context` is not used yet.
+  /// `context` is ignored for now.
   Status ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
                   RowStreamer& row_streamer,
                   grpc::ServerContext const& context) const;
@@ -100,20 +98,9 @@ class Table {
   ~Table() = default;
 
  private:
-  Table() = default;
-
   friend class RowTransaction;
   friend class InMemoryRowTransaction;
   friend class PersistentRowTransaction;
-  enum class OpenMode { kCreateNew, kOpenExisting };
-
-  Status PrepareSchema();
-
-  google::bigtable::admin::v2::Table schema_;
-
-  static StatusOr<std::shared_ptr<Table>> Open(
-      google::bigtable::admin::v2::Table schema, bool should_persist,
-      std::string const& data_root, OpenMode mode);
 
   Status DoMutationsWithPossibleRollback(
       std::string const& row_key,
@@ -121,10 +108,13 @@ class Table {
           mutations,
       Deadline deadline);
 
-  /// Writer-preferring. Data operations take it shared if
-  /// `utilities_->AllowsConcurrentDataOperations()`, exclusive otherwise;
-  /// admin operations always take it exclusive.
+  std::string const name_;
+  google::bigtable::admin::v2::Table schema_;
+
+  /// Data operations take it shared only if the backend allows concurrent
+  /// data operations; admin operations take it exclusive.
   mutable absl::Mutex mu_;
+  /// Null after Delete().
   std::unique_ptr<TableOperations> utilities_;
 };
 

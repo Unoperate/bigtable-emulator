@@ -19,7 +19,6 @@
 #include "absl/strings/match.h"
 #include "table.h"
 #include <google/bigtable/admin/v2/table.pb.h>
-#include <filesystem>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -107,65 +106,32 @@ Status ValidateTableName(std::string const& s) {
 }
 }  // anonymous namespace
 
-Cluster::Cluster(bool const should_persist) : should_persist_(should_persist) {}
-
-/**
- * Lazily-eager approach to loading of existing tables.
- * Until we get a first request, we don't know where the tables are stored.
- * But when we get a request, we get a table name, as well as its "table space".
- * Then, BootstrapTablesFromDisk checks if we didn't load it before, and if we
- * didn't it loads the whole table space.
- * @param table_path string representing the path of the tabel that triggered
- * the bootstrapping
- */
-void Cluster::BootstrapTablesFromDisk(std::string const& table_path) {
-  std::error_code ec;
-  std::string tp_copy = table_path;
-  if (!tp_copy.empty() && tp_copy.front() == '/') tp_copy.erase(0, 1);
-  std::filesystem::path root(data_root_ + tp_copy);
-  root = root.parent_path();
-  auto table_parent = root.parent_path().string();
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    if (!std::filesystem::exists(root, ec)) return;
-    if (loaded_tables_paths_.find(table_parent) != loaded_tables_paths_.end()) {
-      return;
-    }
+StatusOr<std::shared_ptr<Cluster>> Cluster::Create(
+    std::unique_ptr<Backend> backend) {
+  auto maybe_restored = backend->Restore();
+  if (!maybe_restored) {
+    return maybe_restored.status();
   }
 
-  for (auto it = std::filesystem::recursive_directory_iterator(
-           root, std::filesystem::directory_options::skip_permission_denied,
-           ec);
-       it != std::filesystem::recursive_directory_iterator();
-       it.increment(ec)) {
-    if (ec) {
-      ec.clear();
+  std::shared_ptr<Cluster> cluster(new Cluster(std::move(backend)));
+  for (auto& restored : *maybe_restored) {
+    if (restored.schema.granularity() != btadmin::Table::MILLIS) {
+      std::cerr << "Cluster::Create: skipping table " << restored.name
+                << ": unsupported timestamp granularity\n";
       continue;
     }
-    if (!it->is_directory(ec)) continue;
-
-    auto db_path = it->path();
-    auto current = db_path / "CURRENT";
-    if (!std::filesystem::exists(current, ec)) continue;
-
-    it.disable_recursion_pending();
-
-    auto maybe_table = Table::Load(tp_copy, data_root_);
-    if (!maybe_table) {
-      std::cerr << "BootstrapTablesFromDisk: failed to load table "
-                << table_path << ": " << maybe_table.status() << "\n";
-      continue;
-    }
-
-    std::lock_guard<std::mutex> lock(mu_);
-    table_by_name_.emplace(table_path, std::move(maybe_table.value()));
-    loaded_tables_paths_.emplace(table_parent);
+    auto name = restored.name;
+    cluster->table_by_name_.emplace(
+        std::move(name),
+        std::make_shared<Table>(std::move(restored.name),
+                                std::move(restored.schema),
+                                std::move(restored.operations)));
   }
+  return cluster;
 }
 
 StatusOr<btadmin::Table> Cluster::CreateTable(std::string const& table_name,
                                               btadmin::Table schema) {
-  BootstrapTablesFromDisk(table_name);
   auto st = ValidateTableName(table_name);
   if (!st.ok()) {
     return st;
@@ -179,21 +145,22 @@ StatusOr<btadmin::Table> Cluster::CreateTable(std::string const& table_name,
         GCP_ERROR_INFO().WithMetadata("table_name", table_name));
   }
 
-  /**
-   * Table locking happens by using its utilities.
-   * However, utilities are created in Table::Create, so in order to
-   * protect table for this duration, cluster lock is utilized.
-   * Table::Create may take some time in case of the persistent tables,
-   * but tables won't be created often.
-   */
-  auto maybe_table =
-      Table::Create(std::move(schema), should_persist_, data_root_);
-  if (!maybe_table) {
-    return maybe_table.status();
+  st = PrepareTableSchema(schema);
+  if (!st.ok()) {
+    return st;
   }
 
-  table_by_name_.emplace(table_name, maybe_table.value());
-  return (*maybe_table)->GetSchema();
+  // The cluster lock is held while the storage is created, so that no one
+  // else can create the same table meanwhile.
+  auto maybe_operations = backend_->CreateTable(schema);
+  if (!maybe_operations) {
+    return maybe_operations.status();
+  }
+
+  auto table = std::make_shared<Table>(table_name, std::move(schema),
+                                       *std::move(maybe_operations));
+  table_by_name_.emplace(table_name, table);
+  return table->GetSchema();
 }
 
 StatusOr<std::vector<btadmin::Table>> Cluster::ListTables(
@@ -208,7 +175,6 @@ StatusOr<std::vector<btadmin::Table>> Cluster::ListTables(
   }
   std::vector<btadmin::Table> res;
   std::string const prefix = instance_name + "/tables/";
-  BootstrapTablesFromDisk(prefix);
   for (auto name_and_table_it = table_by_name_copy.lower_bound(prefix);
        name_and_table_it != table_by_name_copy.end() &&
        absl::StartsWith(name_and_table_it->first, prefix);
@@ -228,7 +194,6 @@ StatusOr<btadmin::Table> Cluster::GetTable(std::string const& table_name,
                                            btadmin::Table_View view) {
   auto st = ValidateTableName(table_name);
   if (!st.ok()) return st;
-  BootstrapTablesFromDisk(table_name);
   std::shared_ptr<Table> found_table;
   {
     std::lock_guard<std::mutex> lock(mu_);
@@ -249,10 +214,7 @@ StatusOr<btadmin::Table> Cluster::GetTable(std::string const& table_name,
 Status Cluster::DeleteTable(std::string const& table_name) {
   auto st = ValidateTableName(table_name);
   if (!st.ok()) return st;
-  BootstrapTablesFromDisk(table_name);
 
-  std::string key;
-  std::filesystem::path db_path;
   std::shared_ptr<Table> doomed;
   {
     std::lock_guard<std::mutex> lock(mu_);
@@ -261,51 +223,30 @@ Status Cluster::DeleteTable(std::string const& table_name) {
       return NotFoundError("No such table", GCP_ERROR_INFO().WithMetadata(
                                                 "table_name", table_name));
     }
-    if (it->second->IsDeleteProtected()) {
-      return FailedPreconditionError(
-          "The table has deletion protection.",
-          GCP_ERROR_INFO().WithMetadata("table_name", table_name));
-    }
-
     doomed = it->second;
-    db_path = std::filesystem::path(data_root_) / table_name;
-    table_by_name_.erase(it);
   }
 
-  if (!should_persist_) return Status();
-
-  /**
-   * DestroyDB needs the RocksDB instance closed. The TableOperations, every
-   * column family, every column family handle and every live cell stream hold
-   * a shared_ptr to the TransactionDB, and in-flight requests may keep the
-   * Table alive, so we can't wait for ~Table. MarkForDeletion takes the
-   * exclusive lock (waiting for running requests) and drops the column
-   * families and the DB.
-   */
-  doomed->MarkForDeletion();
-  doomed.reset();
-
-  rocksdb::Options options;
-  auto s = rocksdb::DestroyDB(db_path.string(), options);
-  if (!s.ok()) {
-    std::error_code ec;
-    std::filesystem::remove_all(db_path, ec);
-
-    return google::cloud::internal::InternalError(
-        "Failed to destroy table RocksDB at " + db_path.string() + "; " +
-            s.ToString(),
-        GCP_ERROR_INFO().WithMetadata("table_name", table_name));
+  // Waits for the requests running on the table, then detaches its storage.
+  auto maybe_operations = doomed->Delete();
+  if (!maybe_operations) {
+    return maybe_operations.status();
   }
 
-  std::error_code ec;
-  std::filesystem::remove_all(db_path, ec);
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = table_by_name_.find(table_name);
+    if (it != table_by_name_.end() && it->second == doomed) {
+      table_by_name_.erase(it);
+    }
+  }
+
+  backend_->DestroyTable(*std::move(maybe_operations));
   return Status();
 }
 
 bool Cluster::HasTable(std::string const& table_name) {
   auto st = ValidateTableName(table_name);
   if (!st.ok()) return false;
-  BootstrapTablesFromDisk(table_name);
   std::lock_guard<std::mutex> lock(mu_);
   return table_by_name_.find(table_name) != table_by_name_.end();
 }
@@ -314,7 +255,6 @@ StatusOr<std::shared_ptr<Table>> Cluster::FindTable(
     std::string const& table_name) {
   auto st = ValidateTableName(table_name);
   if (!st.ok()) return st;
-  BootstrapTablesFromDisk(table_name);
 
   {
     std::lock_guard<std::mutex> lock(mu_);

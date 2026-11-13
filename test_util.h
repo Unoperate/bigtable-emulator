@@ -47,6 +47,15 @@ StatusOr<std::shared_ptr<Table>> CreateTable(
     std::string const& table_name, std::vector<std::string>& column_families,
     bool should_persist);
 
+/// Creates a table outside of a Cluster, in memory or under `data_root`.
+StatusOr<std::shared_ptr<Table>> CreateTable(
+    ::google::bigtable::admin::v2::Table schema, bool should_persist,
+    std::string const& data_root = "/tmp/");
+
+/// Opens a persistent table created earlier under `data_root`.
+StatusOr<std::shared_ptr<Table>> LoadTable(
+    std::string const& table_name, std::string const& data_root = "/tmp/");
+
 ::google::bigtable::admin::v2::Table CreateSchema(
     std::string const& table_name,
     std::map<std::string, ::google::bigtable::admin::v2::ColumnFamily> const&

@@ -1,6 +1,7 @@
 #include "test_util.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
+#include "backend/backend.h"
 #include "backend/in_memory/in_memory_backend.h"
 #include "backend/in_memory/in_memory_column_family.h"
 #include "backend/persistent/key_coder.h"
@@ -27,7 +28,40 @@ StatusOr<std::shared_ptr<Table>> CreateTable(
     (*schema.mutable_column_families())[column_family_name] =
         ::google::bigtable::admin::v2::ColumnFamily();
   }
-  return Table::Create(schema, should_persist, "/tmp/");
+  return CreateTable(std::move(schema), should_persist);
+}
+
+StatusOr<std::shared_ptr<Table>> CreateTable(
+    ::google::bigtable::admin::v2::Table schema, bool should_persist,
+    std::string const& data_root) {
+  BackendOptions options;
+  if (should_persist) {
+    options.data_dir = data_root;
+  }
+  auto maybe_backend = Backend::Create(options);
+  if (!maybe_backend) {
+    return maybe_backend.status();
+  }
+  auto maybe_operations = (*maybe_backend)->CreateTable(schema);
+  if (!maybe_operations) {
+    return maybe_operations.status();
+  }
+  auto name = schema.name();
+  return std::make_shared<Table>(std::move(name), std::move(schema),
+                                 *std::move(maybe_operations));
+}
+
+StatusOr<std::shared_ptr<Table>> LoadTable(std::string const& table_name,
+                                           std::string const& data_root) {
+  ::google::bigtable::admin::v2::Table schema;
+  schema.set_name(table_name);
+  auto maybe_operations =
+      PersistentTableOperations::OpenExisting(data_root, schema);
+  if (!maybe_operations) {
+    return maybe_operations.status();
+  }
+  return std::make_shared<Table>(table_name, std::move(schema),
+                                 *std::move(maybe_operations));
 }
 
 Status SetCells(

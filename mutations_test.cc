@@ -1587,7 +1587,7 @@ TEST(InMemoryTransactionRollback,
   auto const* const column_qualifier = "column_qualifier";
   auto const timestamp_micros = 1000;
 
-  auto maybe_table = Table::Create(
+  auto maybe_table = CreateTable(
       CreateSchema(table_name, {{column_family_name, column_family}}), false);
 
   ASSERT_STATUS_OK(maybe_table);
@@ -1628,7 +1628,7 @@ TEST(PersistentTransactionRollback,
   auto const timestamp_micros = 1000;
 
   std::filesystem::remove_all("/tmp/mutation_projects");
-  auto maybe_table = Table::Create(
+  auto maybe_table = CreateTable(
       CreateSchema(table_name, {{column_family_name, column_family}}), true,
       "/tmp/");
 
@@ -1668,7 +1668,7 @@ TEST(InMemoryTransactionRollback, AddToCellTestSum) {
   auto const* const column_qualifier = "column_qualifier";
   auto const timestamp_micros = 1000;
 
-  auto maybe_table = Table::Create(
+  auto maybe_table = CreateTable(
       CreateSchema(table_name,
                    {{column_family_name,
                      MakeBEAggregateCFProto(
@@ -1732,7 +1732,7 @@ TEST(PersistentTransactionRollback, AddToCellTestSum) {
   auto const timestamp_micros = 1000;
 
   std::filesystem::remove_all("/tmp/mutation_projects");
-  auto maybe_table = Table::Create(
+  auto maybe_table = CreateTable(
       CreateSchema(table_name,
                    {{column_family_name,
                      MakeBEAggregateCFProto(
@@ -1795,7 +1795,7 @@ TEST(InMemoryTransactionRollback, AddToCellTestMax) {
   auto const* const column_qualifier = "column_qualifier";
   auto const timestamp_micros = 1000;
 
-  auto maybe_table = Table::Create(
+  auto maybe_table = CreateTable(
       CreateSchema(table_name,
                    {{column_family_name,
                      MakeBEAggregateCFProto(
@@ -1846,7 +1846,7 @@ TEST(PersistentTransactionRollback, AddToCellTestMax) {
   auto const timestamp_micros = 1000;
 
   std::filesystem::remove_all("/tmp/mutation_projects");
-  auto maybe_table = Table::Create(
+  auto maybe_table = CreateTable(
       CreateSchema(table_name,
                    {{column_family_name,
                      MakeBEAggregateCFProto(
@@ -1899,7 +1899,7 @@ TEST(InMemoryTransactionRollback, AddToCellTestMin) {
   auto const* const column_qualifier = "column_qualifier";
   auto const timestamp_micros = 1000;
 
-  auto maybe_table = Table::Create(
+  auto maybe_table = CreateTable(
       CreateSchema(table_name,
                    {{column_family_name,
                      MakeBEAggregateCFProto(
@@ -1952,7 +1952,7 @@ TEST(PersistentTransactionRollback, AddToCellTestMin) {
   auto const timestamp_micros = 1000;
 
   std::filesystem::remove_all("/tmp/mutation_projects");
-  auto maybe_table = Table::Create(
+  auto maybe_table = CreateTable(
       CreateSchema(table_name,
                    {{column_family_name,
                      MakeBEAggregateCFProto(
@@ -2843,7 +2843,7 @@ TEST(MutationTimestampGranularity, NonMillisecondTimestampsRejected) {
   auto const* const column_qualifier = "column_qualifier";
   auto const timestamp_micros = 1234;
 
-  auto maybe_table = Table::Create(
+  auto maybe_table = CreateTable(
       CreateSchema(
           table_name,
           {{plain_family, ::google::bigtable::admin::v2::ColumnFamily()},
@@ -2882,7 +2882,7 @@ TEST(MutationTimestampGranularity, AddToCellMinusOneAccepted) {
   auto const* const aggregate_family = "aggregate";
   auto const* const column_qualifier = "column_qualifier";
 
-  auto maybe_table = Table::Create(
+  auto maybe_table = CreateTable(
       CreateSchema(table_name,
                    {{aggregate_family,
                      MakeBEAggregateCFProto(
@@ -2938,7 +2938,7 @@ TEST(MutationTimestampGranularity, UnsupportedGranularityRejected) {
       static_cast<::google::bigtable::admin::v2::Table::TimestampGranularity>(
           2));
 
-  EXPECT_THAT(Table::Create(schema, false),
+  EXPECT_THAT(PrepareTableSchema(schema),
               StatusIs(StatusCode::kInvalidArgument));
 }
 

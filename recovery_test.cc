@@ -67,6 +67,8 @@ class ServerTest : public ::testing::Test {
   std::shared_ptr<grpc::Channel> channel_;
 
   void SetUp() override {
+    // The server restores the tables it finds at startup.
+    std::filesystem::remove_all("/tmp/recovery_projects");
     auto maybe_server = CreateDefaultEmulatorServer("127.0.0.1", 0, true);
     ASSERT_STATUS_OK(maybe_server);
     server_ = std::move(maybe_server.value());
@@ -115,7 +117,6 @@ class PersistentModifyColumnFamiliesRecoveryTest : public ::testing::Test {
 TEST_F(ServerTest, RecoverEmptyTable) {
   std::string const table_name_short = "recovery";
   std::string const table_name_long = "recovery_projects/tables/recovery";
-  std::filesystem::remove_all("/tmp/" + table_name_long);
   grpc::Status status;
   {
     google::bigtable::admin::v2::CreateTableRequest request;
@@ -154,7 +155,6 @@ TEST_F(ServerTest, RecoverEmptyTable) {
 TEST_F(ServerTest, RecoverTableWithColumnFamilies) {
   std::string const table_name_short = "recovery";
   std::string const table_name_long = "recovery_projects/tables/recovery";
-  std::filesystem::remove_all("/tmp/" + table_name_long);
   {
     google::bigtable::admin::v2::CreateTableRequest request;
     request.set_table_id(table_name_short);
@@ -298,7 +298,7 @@ TEST_F(PersistentModifyColumnFamiliesRecoveryTest, SchemaPersistsAcrossReload) {
   table->MarkForDeletion();
   table.reset();
 
-  auto maybe_loaded = Table::Load(kModifyTableName, "/tmp/");
+  auto maybe_loaded = LoadTable(kModifyTableName, "/tmp/");
   ASSERT_STATUS_OK(maybe_loaded);
   auto loaded_table = maybe_loaded.value();
 
@@ -336,7 +336,7 @@ TEST_F(PersistentModifyColumnFamiliesRecoveryTest,
   table->MarkForDeletion();
   table.reset();
 
-  auto maybe_loaded = Table::Load(kModifyTableName, "/tmp/");
+  auto maybe_loaded = LoadTable(kModifyTableName, "/tmp/");
   ASSERT_STATUS_OK(maybe_loaded);
   auto loaded_table = maybe_loaded.value();
 
@@ -372,7 +372,7 @@ TEST_F(PersistentModifyColumnFamiliesRecoveryTest,
   table->MarkForDeletion();
   table.reset();
 
-  auto maybe_loaded = Table::Load(kModifyTableName, "/tmp/");
+  auto maybe_loaded = LoadTable(kModifyTableName, "/tmp/");
   ASSERT_STATUS_OK(maybe_loaded);
   auto loaded_table = maybe_loaded.value();
 

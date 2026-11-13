@@ -17,8 +17,6 @@
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/str_format.h"
-#include "backend/in_memory/in_memory_backend.h"
-#include "backend/persistent/persistent_backend.h"
 #include "backend/table_operations.h"
 #include "bigtable_limits.h"
 #include "column_family.h"
@@ -113,12 +111,11 @@ class DataLock {
 };
 }  // anonymous namespace
 
-StatusOr<std::shared_ptr<Table>> Table::Create(
-    google::bigtable::admin::v2::Table schema, bool should_persist,
-    std::string const& data_root) {
-  return Open(std::move(schema), should_persist, data_root,
-              OpenMode::kCreateNew);
-}
+Table::Table(std::string name, btadmin::Table schema,
+             std::unique_ptr<TableOperations> operations)
+    : name_(std::move(name)),
+      schema_(std::move(schema)),
+      utilities_(std::move(operations)) {}
 
 google::bigtable::admin::v2::Table Table::GetSchema() const {
   absl::ReaderMutexLock lock(&mu_);
@@ -130,35 +127,35 @@ void Table::MarkForDeletion() {
   utilities_->Close();
 }
 
-Status Table::PrepareSchema() {
-  if (schema_.granularity() ==
+Status PrepareTableSchema(btadmin::Table& schema) {
+  if (schema.granularity() ==
       btadmin::Table::TIMESTAMP_GRANULARITY_UNSPECIFIED) {
-    schema_.set_granularity(btadmin::Table::MILLIS);
+    schema.set_granularity(btadmin::Table::MILLIS);
   }
-  if (schema_.granularity() != btadmin::Table::MILLIS) {
+  if (schema.granularity() != btadmin::Table::MILLIS) {
     return InvalidArgumentError(
         "Unsupported timestamp granularity.",
-        GCP_ERROR_INFO().WithMetadata("schema", schema_.DebugString()));
+        GCP_ERROR_INFO().WithMetadata("schema", schema.DebugString()));
   }
-  if (schema_.cluster_states_size() > 0) {
+  if (schema.cluster_states_size() > 0) {
     return InvalidArgumentError(
         "`cluster_states` not empty.",
-        GCP_ERROR_INFO().WithMetadata("schema", schema_.DebugString()));
+        GCP_ERROR_INFO().WithMetadata("schema", schema.DebugString()));
   }
-  if (schema_.has_restore_info()) {
+  if (schema.has_restore_info()) {
     return InvalidArgumentError(
         "`restore_info` not empty.",
-        GCP_ERROR_INFO().WithMetadata("schema", schema_.DebugString()));
+        GCP_ERROR_INFO().WithMetadata("schema", schema.DebugString()));
   }
-  if (schema_.has_change_stream_config()) {
+  if (schema.has_change_stream_config()) {
     return UnimplementedError(
         "`change_stream_config` not empty.",
-        GCP_ERROR_INFO().WithMetadata("schema", schema_.DebugString()));
+        GCP_ERROR_INFO().WithMetadata("schema", schema.DebugString()));
   }
-  if (schema_.has_automated_backup_policy()) {
+  if (schema.has_automated_backup_policy()) {
     return UnimplementedError(
         "`automated_backup_policy` not empty.",
-        GCP_ERROR_INFO().WithMetadata("schema", schema_.DebugString()));
+        GCP_ERROR_INFO().WithMetadata("schema", schema.DebugString()));
   }
   return Status();
 }
@@ -194,41 +191,6 @@ Status Table::SampleRowKeys(
   }
 
   return Status();
-}
-
-StatusOr<std::shared_ptr<Table>> Table::Open(
-    google::bigtable::admin::v2::Table schema, bool should_persist,
-    std::string const& data_root, OpenMode mode) {
-  std::shared_ptr<Table> res(new Table);
-  res->schema_ = std::move(schema);
-
-  Status parse_result = res->PrepareSchema();
-  if (!parse_result.ok()) return parse_result;
-
-  StatusOr<std::unique_ptr<TableOperations>> maybe_utilities;
-  if (!should_persist) {
-    maybe_utilities = InMemoryTableOperations::Create(res->schema_);
-  } else {
-    if (mode == OpenMode::kCreateNew) {
-      maybe_utilities =
-          PersistentTableOperations::CreateNew(data_root, res->schema_);
-    } else {
-      maybe_utilities =
-          PersistentTableOperations::OpenExisting(data_root, res->schema_);
-    }
-  }
-
-  if (!maybe_utilities.ok()) return maybe_utilities.status();
-  res->utilities_ = *std::move(maybe_utilities);
-  // On Table::Load, PrepareSchema ran on a placeholder; OpenExisting then
-  // might have replaced schema_ with the persisted schema which was not
-  // validated.
-  if (res->schema_.granularity() != btadmin::Table::MILLIS) {
-    return InvalidArgumentError(
-        "Unsupported timestamp granularity.",
-        GCP_ERROR_INFO().WithMetadata("schema", res->schema_.DebugString()));
-  }
-  return res;
 }
 
 StatusOr<btadmin::Table> Table::ModifyColumnFamilies(
@@ -318,13 +280,6 @@ Status Table::MutateRows(
   }
 
   return Status();
-}
-
-StatusOr<std::shared_ptr<Table>> Table::Load(std::string const& table_name,
-                                             std::string const& data_root) {
-  google::bigtable::admin::v2::Table placeholder;
-  placeholder.set_name(table_name);
-  return Open(std::move(placeholder), true, data_root, OpenMode::kOpenExisting);
 }
 
 namespace {
@@ -587,9 +542,22 @@ Status Table::ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
   return Status();
 }
 
-bool Table::IsDeleteProtected() const {
-  absl::ReaderMutexLock lock(&mu_);
-  return schema_.deletion_protection();
+StatusOr<std::unique_ptr<TableOperations>> Table::Delete() {
+  absl::WriterMutexLock lock(&mu_);
+  if (!utilities_) {
+    return NotFoundError("No such table",
+                         GCP_ERROR_INFO().WithMetadata("table_name", name_));
+  }
+  if (schema_.deletion_protection()) {
+    return FailedPreconditionError(
+        "The table has deletion protection.",
+        GCP_ERROR_INFO().WithMetadata("table_name", name_));
+  }
+  auto status = utilities_->CommitDeletion();
+  if (!status.ok()) {
+    return status;
+  }
+  return std::move(utilities_);
 }
 
 Status Table::DropRowRange(

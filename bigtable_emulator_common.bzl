@@ -14,6 +14,7 @@
 #
 
 bigtable_emulator_common_hdrs = [
+    "backend/backend.h",
     "backend/in_memory/in_memory_backend.h",
     "backend/in_memory/in_memory_column_family.h",
     "backend/persistent/key_coder.h",
@@ -37,6 +38,7 @@ bigtable_emulator_common_hdrs = [
 ]
 
 bigtable_emulator_common_srcs = [
+    "backend/backend.cc",
     "backend/in_memory/in_memory_backend.cc",
     "backend/in_memory/in_memory_column_family.cc",
     "backend/persistent/key_coder.cc",

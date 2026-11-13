@@ -18,6 +18,7 @@
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/types/optional.h"
+#include "backend/backend.h"
 #include "backend/persistent/persistent_column_family.h"
 #include "backend/table_operations.h"
 #include "column_family.h"
@@ -41,6 +42,29 @@ namespace bigtable {
 namespace emulator {
 
 class PersistentRowTransaction;
+
+/// Keeps each table in its own RocksDB database at `<data_dir>/<table name>`.
+class PersistentBackend final : public Backend {
+ public:
+  static StatusOr<std::unique_ptr<PersistentBackend>> Open(
+      BackendOptions const& options);
+
+  /// Opens every database found under `data_dir`. A table that fails to
+  /// open is logged and skipped.
+  StatusOr<std::vector<RestoredTable>> Restore() override;
+  StatusOr<std::unique_ptr<TableOperations>> CreateTable(
+      google::bigtable::admin::v2::Table const& schema) override;
+  /// Removes the database synchronously; failures are logged.
+  void DestroyTable(std::unique_ptr<TableOperations> operations) override;
+  void StopBackgroundWork() override {}
+  Status Shutdown() override { return Status(); }
+
+ private:
+  explicit PersistentBackend(BackendOptions options)
+      : options_(std::move(options)) {}
+
+  BackendOptions const options_;
+};
 
 class PersistentTableOperations
     : public TableOperationsBase<PersistentColumnFamily> {
@@ -89,6 +113,8 @@ class PersistentTableOperations
     db_.reset();
     return Status();
   }
+
+  std::string const& table_name() const { return table_name_; }
 
   StatusOr<google::bigtable::admin::v2::Table> LoadSchema() const;
 
