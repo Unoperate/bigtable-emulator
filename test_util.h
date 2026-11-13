@@ -81,6 +81,19 @@ Status HasPersistentRow(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key);
 
+/// Whether `table` is stored by the persistent backend.
+bool IsPersistent(Table& table);
+
+/// HasInMemoryCell() or HasPersistentCell(), depending on the table's backend.
+Status HasCell(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
+               std::string const& column_family, std::string const& row_key,
+               std::string const& column_qualifier, int64_t timestamp_micros,
+               std::string const& value);
+
+/// HasInMemoryRow() or HasPersistentRow(), depending on the table's backend.
+Status HasRow(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
+              std::string const& column_family, std::string const& row_key);
+
 }  // namespace emulator
 }  // namespace bigtable
 }  // namespace cloud

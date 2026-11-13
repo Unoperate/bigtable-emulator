@@ -243,6 +243,31 @@ Status HasPersistentRow(
   return Status();
 }
 
+bool IsPersistent(Table& table) {
+  return dynamic_cast<PersistentTableOperations*>(table.GetUtilities()) !=
+         nullptr;
+}
+
+Status HasCell(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
+               std::string const& column_family, std::string const& row_key,
+               std::string const& column_qualifier, int64_t timestamp_micros,
+               std::string const& value) {
+  if (IsPersistent(*table)) {
+    return HasPersistentCell(table, column_family, row_key, column_qualifier,
+                             timestamp_micros, value);
+  }
+  return HasInMemoryCell(table, column_family, row_key, column_qualifier,
+                         timestamp_micros, value);
+}
+
+Status HasRow(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
+              std::string const& column_family, std::string const& row_key) {
+  if (IsPersistent(*table)) {
+    return HasPersistentRow(table, column_family, row_key);
+  }
+  return HasInMemoryRow(table, column_family, row_key);
+}
+
 }  // namespace emulator
 }  // namespace bigtable
 }  // namespace cloud
