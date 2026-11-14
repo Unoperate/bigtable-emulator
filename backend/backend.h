@@ -44,7 +44,7 @@ struct RestoredTable {
   std::unique_ptr<TableOperations> operations;
 };
 
-/// Creates, restores and destroys table storage. Owned by Cluster.
+/// Creates, restores and destroys table storage. Owned by Registry.
 class Backend {
  public:
   /// In-memory if `options.data_dir` is empty, persistent otherwise.

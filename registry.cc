@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "cluster.h"
+#include "registry.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
@@ -103,32 +103,32 @@ Status ValidateTableName(std::string const& s) {
 }
 }  // anonymous namespace
 
-StatusOr<std::shared_ptr<Cluster>> Cluster::Create(
+StatusOr<std::shared_ptr<Registry>> Registry::Create(
     std::unique_ptr<Backend> backend) {
   auto maybe_restored = backend->Restore();
   if (!maybe_restored) {
     return maybe_restored.status();
   }
 
-  std::shared_ptr<Cluster> cluster(new Cluster(std::move(backend)));
+  std::shared_ptr<Registry> registry(new Registry(std::move(backend)));
   for (auto& restored : *maybe_restored) {
     if (restored.schema.granularity() != btadmin::Table::MILLIS) {
-      std::cerr << "Cluster::Create: skipping table " << restored.name
+      std::cerr << "Registry::Create: skipping table " << restored.name
                 << ": unsupported timestamp granularity\n";
       continue;
     }
     auto name = restored.name;
-    cluster->table_by_name_.emplace(
+    registry->table_by_name_.emplace(
         std::move(name),
         std::make_shared<Table>(std::move(restored.name),
                                 std::move(restored.schema),
                                 std::move(restored.operations)));
   }
-  return cluster;
+  return registry;
 }
 
-StatusOr<btadmin::Table> Cluster::CreateTable(std::string const& table_name,
-                                              btadmin::Table schema) {
+StatusOr<btadmin::Table> Registry::CreateTable(std::string const& table_name,
+                                               btadmin::Table schema) {
   auto st = ValidateTableName(table_name);
   if (!st.ok()) {
     return st;
@@ -166,7 +166,7 @@ StatusOr<btadmin::Table> Cluster::CreateTable(std::string const& table_name,
   return *it->second->schema();
 }
 
-StatusOr<std::vector<btadmin::Table>> Cluster::ListTables(
+StatusOr<std::vector<btadmin::Table>> Registry::ListTables(
     std::string const& instance_name, btadmin::Table_View view) {
   auto st = ValidateTableName(instance_name);
   if (!st.ok()) return st;
@@ -194,15 +194,15 @@ StatusOr<std::vector<btadmin::Table>> Cluster::ListTables(
   return res;
 }
 
-StatusOr<btadmin::Table> Cluster::GetTable(std::string const& table_name,
-                                           btadmin::Table_View view) {
+StatusOr<btadmin::Table> Registry::GetTable(std::string const& table_name,
+                                            btadmin::Table_View view) {
   auto maybe_table = FindTable(table_name);
   if (!maybe_table) return maybe_table.status();
   return ApplyView(table_name, **maybe_table, view,
                    btadmin::Table::SCHEMA_VIEW);
 }
 
-Status Cluster::DeleteTable(std::string const& table_name) {
+Status Registry::DeleteTable(std::string const& table_name) {
   auto maybe_table = FindTable(table_name);
   if (!maybe_table) return maybe_table.status();
   auto& doomed = *maybe_table;
@@ -225,31 +225,31 @@ Status Cluster::DeleteTable(std::string const& table_name) {
   return Status();
 }
 
-Status Cluster::UpdateTable(btadmin::Table const& table,
-                            google::protobuf::FieldMask const& mask) {
+Status Registry::UpdateTable(btadmin::Table const& table,
+                             google::protobuf::FieldMask const& mask) {
   auto maybe_table = FindTable(table.name());
   if (!maybe_table) return maybe_table.status();
   return (*maybe_table)->Update(table, mask);
 }
 
-StatusOr<btadmin::Table> Cluster::ModifyColumnFamilies(
+StatusOr<btadmin::Table> Registry::ModifyColumnFamilies(
     btadmin::ModifyColumnFamiliesRequest const& request) {
   auto maybe_table = FindTable(request.name());
   if (!maybe_table) return maybe_table.status();
   return (*maybe_table)->ModifyColumnFamilies(request);
 }
 
-Status Cluster::DropRowRange(btadmin::DropRowRangeRequest const& request) {
+Status Registry::DropRowRange(btadmin::DropRowRangeRequest const& request) {
   auto maybe_table = FindTable(request.name());
   if (!maybe_table) return maybe_table.status();
   return (*maybe_table)->DropRowRange(request);
 }
 
-Status Cluster::CheckTableExists(std::string const& table_name) {
+Status Registry::CheckTableExists(std::string const& table_name) {
   return FindTable(table_name).status();
 }
 
-StatusOr<std::shared_ptr<Table>> Cluster::FindTable(
+StatusOr<std::shared_ptr<Table>> Registry::FindTable(
     std::string const& table_name) {
   auto st = ValidateTableName(table_name);
   if (!st.ok()) return st;
@@ -271,7 +271,7 @@ StatusOr<std::shared_ptr<Table>> Cluster::FindTable(
   return it->second;
 }
 
-Status Cluster::Shutdown() {
+Status Registry::Shutdown() {
   std::map<std::string, std::shared_ptr<Table>> tables;
   {
     absl::MutexLock lock(&mu_);
@@ -296,10 +296,10 @@ Status Cluster::Shutdown() {
   return result;
 }
 
-Cluster::~Cluster() {
+Registry::~Registry() {
   auto status = Shutdown();
   if (!status.ok()) {
-    std::cerr << "Cluster shutdown failed: " << status << "\n";
+    std::cerr << "Registry shutdown failed: " << status << "\n";
   }
 }
 

@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_CLUSTER_H
-#define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_CLUSTER_H
+#ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_REGISTRY_H
+#define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_REGISTRY_H
 
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
@@ -34,15 +34,15 @@ namespace bigtable {
 namespace emulator {
 
 /**
- * An emulated cluster, which manages the lifecycle of all tables.
+ * The registry of all tables, which manages their lifecycle.
  *
- * This emulated cluster holds tables from all projects and instances - they are
- * merely components of table names.
+ * It holds tables from all projects and instances - they are merely components
+ * of table names.
  */
-class Cluster {
+class Registry {
  public:
   /// Restores the tables found by `backend`.
-  static StatusOr<std::shared_ptr<Cluster>> Create(
+  static StatusOr<std::shared_ptr<Registry>> Create(
       std::unique_ptr<Backend> backend);
 
   /**
@@ -116,10 +116,10 @@ class Cluster {
   /// nothing.
   Status Shutdown();
 
-  ~Cluster();
+  ~Registry();
 
  private:
-  explicit Cluster(std::unique_ptr<Backend> backend)
+  explicit Registry(std::unique_ptr<Backend> backend)
       : backend_(std::move(backend)) {}
 
   /// Declared first, so that it is destroyed after the tables.
@@ -147,4 +147,4 @@ class Cluster {
 }  // namespace cloud
 }  // namespace google
 
-#endif  // GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_CLUSTER_H
+#endif  // GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_REGISTRY_H
