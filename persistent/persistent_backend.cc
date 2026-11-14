@@ -235,15 +235,6 @@ StatusOr<std::unique_ptr<TableOperations>> PersistentTableOperations::CreateNew(
       opt_value_type = cfd.second.value_type();
     }
 
-    /*auto hit = handles_by_name.find(cfd.first);
-    if (hit != handles_by_name.end()) {
-      auto maybe_cf = PersistentColumnFamily::OpenExisting(
-          res->db_, hit->second, opt_value_type);
-      if (!maybe_cf) return maybe_cf.status();
-      res->column_families_.emplace(cfd.first, maybe_cf.value());
-      continue;
-    }*/
-
     if (opt_value_type.has_value()) {
       auto new_cf = PersistentColumnFamily::ConstructAggregateColumnFamily(
           opt_value_type.value(), res->db_, cfd.first);
