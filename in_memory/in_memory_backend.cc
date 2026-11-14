@@ -176,7 +176,6 @@ InMemoryTableOperations::ModifyColumnFamilies(
   return maybe_new_schema;
 }
 
-// NOLINTBEGIN(readability-convert-member-functions-to-static)
 Status InMemoryRowTransaction::AddToCell(
     ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
     absl::optional<std::chrono::microseconds> timestamp_override) {

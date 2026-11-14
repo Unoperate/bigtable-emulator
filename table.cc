@@ -208,6 +208,7 @@ Status Table::SampleRowKeys(
    * so for simplicity let's just acquire the exclusive lock (on the
    * assumption that SampleRowKeys won't be invoked often).
    */
+  // TODO(prawilny): fix this.
   absl::WriterMutexLock lock(&mu_);
 
   auto maybe_operations = data_operations();
