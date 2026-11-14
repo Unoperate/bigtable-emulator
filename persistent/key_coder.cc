@@ -1,4 +1,4 @@
-#include "backend/persistent/key_coder.h"
+#include "persistent/key_coder.h"
 #include "google/cloud/internal/big_endian.h"
 #include "absl/strings/escaping.h"
 #include "absl/strings/match.h"

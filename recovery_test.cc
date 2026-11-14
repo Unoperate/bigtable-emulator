@@ -1,7 +1,7 @@
 #include "google/cloud/testing_util/status_matchers.h"
-#include "backend/persistent/persistent_backend.h"
 #include "column_family.h"
 #include "filter.h"
+#include "persistent/persistent_backend.h"
 #include "re2/re2.h"
 #include "server.h"
 #include "table.h"

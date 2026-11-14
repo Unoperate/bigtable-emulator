@@ -12,23 +12,23 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "backend/persistent/persistent_backend.h"
+#include "persistent/persistent_backend.h"
 #include "google/cloud/internal/big_endian.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/str_format.h"
-#include "backend/in_memory/in_memory_column_family.h"
-#include "backend/persistent/key_coder.h"
-#include "backend/persistent/persistent_column_family.h"
-#include "backend/persistent/redolog.h"
-#include "backend/table_operations.h"
 #include "column_family.h"
 #include "filter.h"
 #include "google/protobuf/util/field_mask_util.h"
+#include "in_memory/in_memory_column_family.h"
+#include "persistent/key_coder.h"
+#include "persistent/persistent_column_family.h"
+#include "persistent/redolog.h"
 #include "range_set.h"
 #include "rocksdb/utilities/transaction.h"
 #include "rocksdb/utilities/transaction_db.h"
+#include "table_operations.h"
 #include <google/bigtable/admin/v2/bigtable_table_admin.pb.h>
 #include <google/bigtable/admin/v2/table.pb.h>
 #include <google/bigtable/admin/v2/types.pb.h>

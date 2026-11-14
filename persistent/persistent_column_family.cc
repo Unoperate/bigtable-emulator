@@ -12,14 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "backend/persistent/persistent_column_family.h"
+#include "persistent/persistent_column_family.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/str_format.h"
-#include "backend/persistent/key_coder.h"
 #include "cell_view.h"
 #include "column_family.h"
 #include "filter.h"
+#include "persistent/key_coder.h"
 #include "range_set.h"
 #include "re2/re2.h"
 #include "rocksdb/utilities/transaction_db.h"

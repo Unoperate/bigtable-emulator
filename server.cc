@@ -16,7 +16,7 @@
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/str_cat.h"
-#include "backend/backend.h"
+#include "backend.h"
 #include "registry.h"
 #include "row_streamer.h"
 #include "to_grpc_status.h"

@@ -18,8 +18,8 @@
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/synchronization/mutex.h"
-#include "backend/table_operations.h"
 #include "row_streamer.h"
+#include "table_operations.h"
 #include <google/bigtable/admin/v2/bigtable_table_admin.pb.h>
 #include <google/bigtable/admin/v2/table.pb.h>
 #include <google/bigtable/v2/bigtable.pb.h>

@@ -12,10 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "backend/backend.h"
+#include "backend.h"
 #include "google/cloud/status_or.h"
-#include "backend/in_memory/in_memory_backend.h"
-#include "backend/persistent/persistent_backend.h"
+#include "in_memory/in_memory_backend.h"
+#include "persistent/persistent_backend.h"
 #include <memory>
 
 namespace google {

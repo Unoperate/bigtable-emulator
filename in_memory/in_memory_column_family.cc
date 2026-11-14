@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "backend/in_memory/in_memory_column_family.h"
+#include "in_memory/in_memory_column_family.h"
 #include "google/cloud/internal/big_endian.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/throw_delegate.h"

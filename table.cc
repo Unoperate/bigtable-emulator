@@ -17,13 +17,13 @@
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/str_format.h"
-#include "backend/table_operations.h"
 #include "bigtable_limits.h"
 #include "column_family.h"
 #include "filter.h"
 #include "google/protobuf/util/field_mask_util.h"
 #include "range_set.h"
 #include "row_streamer.h"
+#include "table_operations.h"
 #include "to_grpc_status.h"
 #include <google/bigtable/admin/v2/bigtable_table_admin.pb.h>
 #include <google/bigtable/admin/v2/table.pb.h>

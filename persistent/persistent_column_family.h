@@ -12,16 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_BACKEND_PERSISTENT_PERSISTENT_COLUMN_FAMILY_H
-#define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_BACKEND_PERSISTENT_PERSISTENT_COLUMN_FAMILY_H
+#ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_PERSISTENT_PERSISTENT_COLUMN_FAMILY_H
+#define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_PERSISTENT_PERSISTENT_COLUMN_FAMILY_H
 
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/types/optional.h"
-#include "backend/persistent/key_coder.h"
 #include "cell_view.h"
 #include "column_family.h"
 #include "filter.h"
+#include "persistent/key_coder.h"
 #include "range_set.h"
 #include "rocksdb/utilities/transaction_db.h"
 #include <google/bigtable/admin/v2/types.pb.h>
@@ -127,4 +127,4 @@ class FilteredPersistentColumnFamilyStream : public FilteredColumnFamilyStream {
 }  // namespace cloud
 }  // namespace google
 
-#endif  // GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_BACKEND_PERSISTENT_PERSISTENT_COLUMN_FAMILY_H
+#endif  // GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_PERSISTENT_PERSISTENT_COLUMN_FAMILY_H

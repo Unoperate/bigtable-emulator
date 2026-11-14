@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "backend/in_memory/in_memory_column_family.h"
+#include "in_memory/in_memory_column_family.h"
 #include "google/cloud/testing_util/chrono_literals.h"
 #include "column_family.h"
 #include "filter.h"

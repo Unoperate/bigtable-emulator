@@ -17,7 +17,7 @@
 
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
-#include "backend/backend.h"
+#include "backend.h"
 #include <cstdint>
 #include <memory>
 #include <string>

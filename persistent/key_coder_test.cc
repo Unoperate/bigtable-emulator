@@ -1,4 +1,4 @@
-#include "backend/persistent/key_coder.h"
+#include "persistent/key_coder.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "absl/strings/escaping.h"
 #include "absl/strings/match.h"
