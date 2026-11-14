@@ -34,8 +34,12 @@ struct KeyParts {
   uint64_t ts;
 
   bool operator<(KeyParts const& other) const {
-    if (row != other.row) return row < other.row;
-    if (col != other.col) return col < other.col;
+    if (row != other.row) {
+      return row < other.row;
+    }
+    if (col != other.col) {
+      return col < other.col;
+    }
     return ts > other.ts;
   }
 };

@@ -274,8 +274,12 @@ TEST_F(ServerTest, RecoverTableWithColumnFamilies) {
 
     while (reader->Read(&response)) {
       for (auto const& chunk : response.chunks()) {
-        if (chunk.value() == "value_a") found_a = true;
-        if (chunk.value() == "value_b") found_b = true;
+        if (chunk.value() == "value_a") {
+          found_a = true;
+        }
+        if (chunk.value() == "value_b") {
+          found_b = true;
+        }
       }
     }
 

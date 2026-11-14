@@ -60,7 +60,9 @@ std::shared_ptr<rocksdb::ColumnFamilyHandle> AdoptHandle(
     rocksdb::ColumnFamilyHandle* raw) {
   return std::shared_ptr<rocksdb::ColumnFamilyHandle>(
       raw, [db = std::move(db)](rocksdb::ColumnFamilyHandle* h) {
-        if (!h) return;
+        if (!h) {
+          return;
+        }
         (void)db->DestroyColumnFamilyHandle(h);
       });
 }
@@ -78,7 +80,9 @@ StatusOr<std::vector<RestoredTable>> PersistentBackend::Restore() {
   std::vector<RestoredTable> res;
   std::error_code ec;
   std::filesystem::path root(options_.data_dir);
-  if (!std::filesystem::exists(root, ec)) return res;
+  if (!std::filesystem::exists(root, ec)) {
+    return res;
+  }
 
   for (auto it = std::filesystem::recursive_directory_iterator(
            root, std::filesystem::directory_options::skip_permission_denied,
@@ -89,11 +93,15 @@ StatusOr<std::vector<RestoredTable>> PersistentBackend::Restore() {
       ec.clear();
       continue;
     }
-    if (!it->is_directory(ec)) continue;
+    if (!it->is_directory(ec)) {
+      continue;
+    }
 
     auto db_path = it->path();
     auto current = db_path / "CURRENT";
-    if (!std::filesystem::exists(current, ec)) continue;
+    if (!std::filesystem::exists(current, ec)) {
+      continue;
+    }
 
     it.disable_recursion_pending();
 
@@ -213,7 +221,9 @@ StatusOr<std::unique_ptr<TableOperations>> PersistentTableOperations::CreateNew(
     schema = std::move(maybe_schema.value());
   } else if (maybe_schema.status().code() == StatusCode::kNotFound) {
     auto st = res->PersistSchema(schema);
-    if (!st.ok()) return st;
+    if (!st.ok()) {
+      return st;
+    }
   } else {
     return maybe_schema.status();
   }
@@ -221,7 +231,9 @@ StatusOr<std::unique_ptr<TableOperations>> PersistentTableOperations::CreateNew(
   for (auto const& cfd : schema.column_families()) {
     absl::optional<google::bigtable::admin::v2::Type> opt_value_type =
         absl::nullopt;
-    if (cfd.second.has_value_type()) opt_value_type = cfd.second.value_type();
+    if (cfd.second.has_value_type()) {
+      opt_value_type = cfd.second.value_type();
+    }
 
     /*auto hit = handles_by_name.find(cfd.first);
     if (hit != handles_by_name.end()) {
@@ -235,7 +247,9 @@ StatusOr<std::unique_ptr<TableOperations>> PersistentTableOperations::CreateNew(
     if (opt_value_type.has_value()) {
       auto new_cf = PersistentColumnFamily::ConstructAggregateColumnFamily(
           opt_value_type.value(), res->db_, cfd.first);
-      if (!new_cf) return new_cf.status();
+      if (!new_cf) {
+        return new_cf.status();
+      }
       res->column_families_.emplace(cfd.first, new_cf.value());
       handles_by_name[cfd.first] = new_cf.value()->GetHandle();
     } else {
@@ -258,13 +272,19 @@ StatusOr<std::unique_ptr<TableOperations>> PersistentTableOperations::CreateNew(
     auto pending = redo.Load();
     if (pending.ok()) {
       auto st = res->ReconcileColumnFamiliesToTarget(pending.value());
-      if (!st.ok()) return st;
+      if (!st.ok()) {
+        return st;
+      }
 
       st = res->PersistSchema(pending.value());
-      if (!st.ok()) return st;
+      if (!st.ok()) {
+        return st;
+      }
 
       st = redo.Finish();
-      if (!st.ok()) return st;
+      if (!st.ok()) {
+        return st;
+      }
 
       schema = pending.value();
     } else if (pending.status().code() != StatusCode::kNotFound) {
@@ -345,19 +365,25 @@ PersistentTableOperations::OpenExisting(
   }
 
   auto maybe_schema = res->LoadSchema();
-  if (!maybe_schema.ok()) return maybe_schema.status();
+  if (!maybe_schema.ok()) {
+    return maybe_schema.status();
+  }
   schema = std::move(maybe_schema.value());
 
   for (auto const& cfd : schema.column_families()) {
     absl::optional<google::bigtable::admin::v2::Type> opt_value_type =
         absl::nullopt;
-    if (cfd.second.has_value_type()) opt_value_type = cfd.second.value_type();
+    if (cfd.second.has_value_type()) {
+      opt_value_type = cfd.second.value_type();
+    }
 
     auto hit = handles_by_name.find(cfd.first);
     if (hit != handles_by_name.end()) {
       auto maybe_cf = PersistentColumnFamily::OpenExisting(
           res->db_, hit->second, opt_value_type);
-      if (!maybe_cf) return maybe_cf.status();
+      if (!maybe_cf) {
+        return maybe_cf.status();
+      }
       res->column_families_.emplace(cfd.first, maybe_cf.value());
       continue;
     }
@@ -365,7 +391,9 @@ PersistentTableOperations::OpenExisting(
     if (opt_value_type.has_value()) {
       auto new_cf = PersistentColumnFamily::ConstructAggregateColumnFamily(
           opt_value_type.value(), res->db_, cfd.first);
-      if (!new_cf) return new_cf.status();
+      if (!new_cf) {
+        return new_cf.status();
+      }
       res->column_families_.emplace(cfd.first, new_cf.value());
       handles_by_name[cfd.first] = new_cf.value()->GetHandle();
     } else {
@@ -388,13 +416,19 @@ PersistentTableOperations::OpenExisting(
     auto pending = redo.Load();
     if (pending.ok()) {
       auto st = res->ReconcileColumnFamiliesToTarget(pending.value());
-      if (!st.ok()) return st;
+      if (!st.ok()) {
+        return st;
+      }
 
       st = res->PersistSchema(pending.value());
-      if (!st.ok()) return st;
+      if (!st.ok()) {
+        return st;
+      }
 
       st = redo.Finish();
-      if (!st.ok()) return st;
+      if (!st.ok()) {
+        return st;
+      }
 
       schema = pending.value();
     } else if (pending.status().code() != StatusCode::kNotFound) {
@@ -510,13 +544,19 @@ PersistentTableOperations::ModifyColumnFamilies(
     auto pending = redo.Load();
     if (pending.ok()) {
       auto st = ReconcileColumnFamiliesToTarget(pending.value());
-      if (!st.ok()) return st;
+      if (!st.ok()) {
+        return st;
+      }
 
       st = PersistSchema(pending.value());
-      if (!st.ok()) return st;
+      if (!st.ok()) {
+        return st;
+      }
 
       st = redo.Finish();
-      if (!st.ok()) return st;
+      if (!st.ok()) {
+        return st;
+      }
 
       schema = pending.value();
     } else if (pending.status().code() != StatusCode::kNotFound) {
@@ -525,21 +565,31 @@ PersistentTableOperations::ModifyColumnFamilies(
   }
 
   auto maybe_target = ApplyModifyColumnFamiliesToSchemaOnly(request, schema);
-  if (!maybe_target) return maybe_target.status();
+  if (!maybe_target) {
+    return maybe_target.status();
+  }
   auto target_schema = maybe_target.value();
 
   SchemaRedoLog redo(db_);
   auto st = redo.Begin(target_schema);
-  if (!st.ok()) return st;
+  if (!st.ok()) {
+    return st;
+  }
 
   st = ReconcileColumnFamiliesToTarget(target_schema);
-  if (!st.ok()) return st;
+  if (!st.ok()) {
+    return st;
+  }
 
   st = PersistSchema(target_schema);
-  if (!st.ok()) return st;
+  if (!st.ok()) {
+    return st;
+  }
 
   st = redo.Finish();
-  if (!st.ok()) return st;
+  if (!st.ok()) {
+    return st;
+  }
 
   return target_schema;
 }
@@ -547,13 +597,17 @@ PersistentTableOperations::ModifyColumnFamilies(
 Status PersistentTableOperations::ReconcileColumnFamiliesToTarget(
     btadmin::Table const& target_schema) {
   for (auto const& [cf_name, cf_def] : target_schema.column_families()) {
-    if (column_families_.find(cf_name) != column_families_.end()) continue;
+    if (column_families_.find(cf_name) != column_families_.end()) {
+      continue;
+    }
 
     std::shared_ptr<PersistentColumnFamily> cf;
     if (cf_def.has_value_type()) {
       auto maybe_cf = PersistentColumnFamily::ConstructAggregateColumnFamily(
           cf_def.value_type(), db_, cf_name);
-      if (!maybe_cf) return maybe_cf.status();
+      if (!maybe_cf) {
+        return maybe_cf.status();
+      }
       cf = std::move(maybe_cf.value());
     } else {
       auto maybe_cf = PersistentColumnFamily::Create(

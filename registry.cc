@@ -169,7 +169,9 @@ StatusOr<btadmin::Table> Registry::CreateTable(std::string const& table_name,
 StatusOr<std::vector<btadmin::Table>> Registry::ListTables(
     std::string const& instance_name, btadmin::Table_View view) {
   auto st = ValidateTableName(instance_name);
-  if (!st.ok()) return st;
+  if (!st.ok()) {
+    return st;
+  }
 
   std::map<std::string, std::shared_ptr<Table>> table_by_name_copy;
   {
@@ -182,7 +184,9 @@ StatusOr<std::vector<btadmin::Table>> Registry::ListTables(
        name_and_table_it != table_by_name_copy.end() &&
        absl::StartsWith(name_and_table_it->first, prefix);
        ++name_and_table_it) {
-    if (!name_and_table_it->second) continue;  // still being created
+    if (!name_and_table_it->second) {
+      continue;  // still being created
+    }
     auto maybe_view =
         ApplyView(name_and_table_it->first, *name_and_table_it->second, view,
                   btadmin::Table::NAME_ONLY);
@@ -197,14 +201,18 @@ StatusOr<std::vector<btadmin::Table>> Registry::ListTables(
 StatusOr<btadmin::Table> Registry::GetTable(std::string const& table_name,
                                             btadmin::Table_View view) {
   auto maybe_table = FindTable(table_name);
-  if (!maybe_table) return maybe_table.status();
+  if (!maybe_table) {
+    return maybe_table.status();
+  }
   return ApplyView(table_name, **maybe_table, view,
                    btadmin::Table::SCHEMA_VIEW);
 }
 
 Status Registry::DeleteTable(std::string const& table_name) {
   auto maybe_table = FindTable(table_name);
-  if (!maybe_table) return maybe_table.status();
+  if (!maybe_table) {
+    return maybe_table.status();
+  }
   auto& doomed = *maybe_table;
 
   // Waits for the requests running on the table, then detaches its storage.
@@ -228,20 +236,26 @@ Status Registry::DeleteTable(std::string const& table_name) {
 Status Registry::UpdateTable(btadmin::Table const& table,
                              google::protobuf::FieldMask const& mask) {
   auto maybe_table = FindTable(table.name());
-  if (!maybe_table) return maybe_table.status();
+  if (!maybe_table) {
+    return maybe_table.status();
+  }
   return (*maybe_table)->Update(table, mask);
 }
 
 StatusOr<btadmin::Table> Registry::ModifyColumnFamilies(
     btadmin::ModifyColumnFamiliesRequest const& request) {
   auto maybe_table = FindTable(request.name());
-  if (!maybe_table) return maybe_table.status();
+  if (!maybe_table) {
+    return maybe_table.status();
+  }
   return (*maybe_table)->ModifyColumnFamilies(request);
 }
 
 Status Registry::DropRowRange(btadmin::DropRowRangeRequest const& request) {
   auto maybe_table = FindTable(request.name());
-  if (!maybe_table) return maybe_table.status();
+  if (!maybe_table) {
+    return maybe_table.status();
+  }
   return (*maybe_table)->DropRowRange(request);
 }
 
@@ -252,7 +266,9 @@ Status Registry::CheckTableExists(std::string const& table_name) {
 StatusOr<std::shared_ptr<Table>> Registry::FindTable(
     std::string const& table_name) {
   auto st = ValidateTableName(table_name);
-  if (!st.ok()) return st;
+  if (!st.ok()) {
+    return st;
+  }
 
   absl::ReaderMutexLock lock(&mu_);
   if (shutting_down_) {
@@ -275,7 +291,9 @@ Status Registry::Shutdown() {
   std::map<std::string, std::shared_ptr<Table>> tables;
   {
     absl::WriterMutexLock lock(&mu_);
-    if (shutting_down_) return Status();
+    if (shutting_down_) {
+      return Status();
+    }
     shutting_down_ = true;
     tables = table_by_name_;
   }
@@ -286,13 +304,19 @@ Status Registry::Shutdown() {
   // table_by_name_) before shutting the backend down.
   Status result;
   for (auto& name_and_table : tables) {
-    if (!name_and_table.second) continue;
+    if (!name_and_table.second) {
+      continue;
+    }
     auto status = name_and_table.second->Close();
-    if (!status.ok() && result.ok()) result = std::move(status);
+    if (!status.ok() && result.ok()) {
+      result = std::move(status);
+    }
   }
 
   auto status = backend_->Shutdown();
-  if (!status.ok() && result.ok()) result = std::move(status);
+  if (!status.ok() && result.ok()) {
+    result = std::move(status);
+  }
   return result;
 }
 

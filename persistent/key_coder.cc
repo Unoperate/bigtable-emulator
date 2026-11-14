@@ -87,9 +87,13 @@ StatusOr<DecodeResult> KeyCoder::Decode(std::string_view full_key) {
   }
 
   auto row = Unescape(fields[0], full_key);
-  if (!row.ok()) return row.status();
+  if (!row.ok()) {
+    return row.status();
+  }
   auto col = Unescape(fields[1], full_key);
-  if (!col.ok()) return col.status();
+  if (!col.ok()) {
+    return col.status();
+  }
 
   auto be_ts = google::cloud::internal::DecodeBigEndian<std::uint64_t>(
       std::string(fields[2]));

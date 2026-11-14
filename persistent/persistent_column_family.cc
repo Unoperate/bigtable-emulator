@@ -66,7 +66,9 @@ PersistentColumnFamily::Create(std::shared_ptr<rocksdb::TransactionDB> db,
   auto db_keepalive = pcf.db_;
   pcf.handle_ = std::shared_ptr<rocksdb::ColumnFamilyHandle>(
       raw, [db_keepalive](rocksdb::ColumnFamilyHandle* h) {
-        if (!h) return;
+        if (!h) {
+          return;
+        }
         (void)db_keepalive->DestroyColumnFamilyHandle(h);
       });
   return std::make_shared<PersistentColumnFamily>(std::move(pcf));
@@ -118,7 +120,9 @@ bool FilteredPersistentColumnFamilyStream::Next(NextMode mode) {
   cur_value_.reset();
 
   // API specifies that false is returned only for an unsupported op.
-  if (!curr_decoded_key_.has_value()) return true;
+  if (!curr_decoded_key_.has_value()) {
+    return true;
+  }
 
   auto const& curr_key_value = *curr_decoded_key_;
   if (mode == NextMode::kCell) {
@@ -144,7 +148,9 @@ void FilteredPersistentColumnFamilyStream::JumpToNextValid() const {
     auto decoded = KeyCoder::Decode(it_->key().ToStringView()).value();
 
     // 1. Check if row filters need to be advanced.
-    if (row_filter_pos_ == r_ranges.end()) break;
+    if (row_filter_pos_ == r_ranges.end()) {
+      break;
+    }
 
     if (row_filter_pos_->IsAboveEnd(decoded.row)) {
       ++row_filter_pos_;
@@ -237,7 +243,9 @@ void FilteredPersistentColumnFamilyStream::JumpToNextValid() const {
 }
 
 void FilteredPersistentColumnFamilyStream::InitializeIfNeeded() const {
-  if (initialized_) return;
+  if (initialized_) {
+    return;
+  }
   initialized_ = true;
 
   auto const& ranges = row_ranges_->disjoint_ranges();
@@ -278,8 +286,12 @@ google::cloud::Status PersistentColumnFamily::ConfigureFromValueType(
   value_type_ = value_type;
   update_cell_ = DefaultUpdateCell;
 
-  if (!value_type.has_value()) return google::cloud::Status();
-  if (!value_type->has_aggregate_type()) return google::cloud::Status();
+  if (!value_type.has_value()) {
+    return google::cloud::Status();
+  }
+  if (!value_type->has_aggregate_type()) {
+    return google::cloud::Status();
+  }
 
   auto const& aggregate = value_type->aggregate_type();
   switch (aggregate.aggregator_case()) {
@@ -311,7 +323,9 @@ PersistentColumnFamily::OpenExisting(
   cf->handle_ = std::move(handle);
 
   auto st = cf->ConfigureFromValueType(value_type);
-  if (!st.ok()) return st;
+  if (!st.ok()) {
+    return st;
+  }
   return cf;
 }
 

@@ -257,7 +257,9 @@ StatusOr<std::map<std::chrono::microseconds, std::string>> GetPersistentColumn(
   for (; iter->Valid() && iter->key().starts_with(column_prefix);
        iter->Next()) {
     auto decoded = KeyCoder::Decode(iter->key().ToStringView());
-    if (!decoded) return decoded.status();
+    if (!decoded) {
+      return decoded.status();
+    }
     ret.emplace(std::chrono::microseconds(decoded->timestamp),
                 iter->value().ToString());
   }
