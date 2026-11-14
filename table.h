@@ -47,7 +47,10 @@ class Table {
   Table(std::string name, google::bigtable::admin::v2::Table schema,
         std::unique_ptr<TableOperations> operations);
 
-  google::bigtable::admin::v2::Table GetSchema() const;
+  std::string const& name() const { return name_; }
+
+  /// Takes no table lock.
+  std::shared_ptr<google::bigtable::admin::v2::Table const> schema() const;
 
   Status Update(google::bigtable::admin::v2::Table const& new_schema,
                 google::protobuf::FieldMask const& to_update);
@@ -89,11 +92,12 @@ class Table {
   Status DropRowRange(
       ::google::bigtable::admin::v2::DropRowRangeRequest const& request);
 
-  void MarkForDeletion();
+  /// Closes the storage at shutdown. Afterwards the table behaves as deleted.
+  Status Close();
 
   // TODO(prawilny): make it follow appropriate convention so that nobody uses
   // it by accident. For testing only
-  TableOperations* GetUtilities() { return utilities_.get(); }
+  TableOperations* GetUtilities() { return operations_.get(); }
 
   ~Table() = default;
 
@@ -102,6 +106,15 @@ class Table {
   friend class InMemoryRowTransaction;
   friend class PersistentRowTransaction;
 
+  /// NOT_FOUND after Delete() or Close(); UNAVAILABLE once the table is
+  /// unavailable. Call with `mu_` held.
+  StatusOr<DataOperations*> data_operations() const;
+  StatusOr<AdminOperations*> admin_operations();
+
+  void PublishSchema(google::bigtable::admin::v2::Table new_schema);
+  /// Until restart.
+  void MarkUnavailable(Status reason);
+
   Status DoMutationsWithPossibleRollback(
       std::string const& row_key,
       google::protobuf::RepeatedPtrField<google::bigtable::v2::Mutation> const&
@@ -109,13 +122,17 @@ class Table {
       Deadline deadline);
 
   std::string const name_;
-  google::bigtable::admin::v2::Table schema_;
+  bool const concurrent_data_operations_;
 
   /// Data operations take it shared only if the backend allows concurrent
   /// data operations; admin operations take it exclusive.
   mutable absl::Mutex mu_;
-  /// Null after Delete().
-  std::unique_ptr<TableOperations> utilities_;
+  /// Null after Delete() or Close().
+  std::unique_ptr<TableOperations> operations_;
+  /// Not OK once the table is unavailable.
+  Status unavailable_;
+
+  std::shared_ptr<google::bigtable::admin::v2::Table const> schema_;
 };
 
 }  // namespace emulator

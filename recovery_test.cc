@@ -295,14 +295,14 @@ TEST_F(PersistentModifyColumnFamiliesRecoveryTest, SchemaPersistsAcrossReload) {
   auto result = table->ModifyColumnFamilies(request);
   ASSERT_STATUS_OK(result);
 
-  table->MarkForDeletion();
+  ASSERT_STATUS_OK(table->Close());
   table.reset();
 
   auto maybe_loaded = LoadTable(kModifyTableName, "/tmp/");
   ASSERT_STATUS_OK(maybe_loaded);
   auto loaded_table = maybe_loaded.value();
 
-  auto schema = loaded_table->GetSchema();
+  auto schema = *loaded_table->schema();
   EXPECT_EQ(3, schema.column_families().size());
   EXPECT_TRUE(schema.column_families().count("fam_initial"));
   EXPECT_TRUE(schema.column_families().count("fam_a"));
@@ -333,7 +333,7 @@ TEST_F(PersistentModifyColumnFamiliesRecoveryTest,
   cells = {{"fam_c", "col1", 3000, "value_c"}};
   ASSERT_STATUS_OK(SetCells(table, kModifyTableName, "row2", cells));
 
-  table->MarkForDeletion();
+  ASSERT_STATUS_OK(table->Close());
   table.reset();
 
   auto maybe_loaded = LoadTable(kModifyTableName, "/tmp/");
@@ -369,7 +369,7 @@ TEST_F(PersistentModifyColumnFamiliesRecoveryTest,
   auto result = table->ModifyColumnFamilies(request);
   ASSERT_STATUS_OK(result);
 
-  table->MarkForDeletion();
+  ASSERT_STATUS_OK(table->Close());
   table.reset();
 
   auto maybe_loaded = LoadTable(kModifyTableName, "/tmp/");

@@ -81,12 +81,10 @@ StatusOr<StringRangeSet> CreateStringRangeSet(
   return res;
 }
 
-/// Holds `mu` for a data operation: shared if the backend allows concurrent
-/// data operations, exclusive otherwise.
+/// Holds `mu` for a data operation, shared or exclusive.
 class DataLock {
  public:
-  DataLock(absl::Mutex& mu, TableOperations const& operations)
-      : mu_(mu), shared_(operations.AllowsConcurrentDataOperations()) {
+  DataLock(absl::Mutex& mu, bool shared) : mu_(mu), shared_(shared) {
     if (shared_) {
       mu_.ReaderLock();
     } else {
@@ -114,18 +112,59 @@ class DataLock {
 Table::Table(std::string name, btadmin::Table schema,
              std::unique_ptr<TableOperations> operations)
     : name_(std::move(name)),
-      schema_(std::move(schema)),
-      utilities_(std::move(operations)) {}
+      concurrent_data_operations_(operations->AllowsConcurrentDataOperations()),
+      operations_(std::move(operations)),
+      schema_(std::make_shared<btadmin::Table const>(std::move(schema))) {}
 
-google::bigtable::admin::v2::Table Table::GetSchema() const {
-  absl::ReaderMutexLock lock(&mu_);
+std::shared_ptr<btadmin::Table const> Table::schema() const {
+  // TODO(prawilny): this read races with PublishSchema(); make the pointer
+  // swap atomic.
   return schema_;
 }
 
-void Table::MarkForDeletion() {
+Status Table::Close() {
   absl::WriterMutexLock lock(&mu_);
-  utilities_->Close();
+  if (!operations_) {
+    return Status();
+  }
+  auto status = operations_->Close();
+  operations_.reset();
+  return status;
 }
+
+// TODO(prawilny): add helpers that take the lock, get the operations and mark
+// the table unavailable, to remove the repeated status checks below.
+StatusOr<DataOperations*> Table::data_operations() const {
+  if (!operations_) {
+    return NotFoundError("No such table",
+                         GCP_ERROR_INFO().WithMetadata("table_name", name_));
+  }
+  if (!unavailable_.ok()) {
+    return UnavailableError(
+        "The table is unavailable: " + unavailable_.message(),
+        GCP_ERROR_INFO().WithMetadata("table_name", name_));
+  }
+  auto status = operations_->BackgroundError();
+  if (!status.ok()) {
+    return UnavailableError("The table is unavailable: " + status.message(),
+                            GCP_ERROR_INFO().WithMetadata("table_name", name_));
+  }
+  return operations_.get();
+}
+
+StatusOr<AdminOperations*> Table::admin_operations() {
+  auto maybe_operations = data_operations();
+  if (!maybe_operations) {
+    return maybe_operations.status();
+  }
+  return operations_.get();
+}
+
+void Table::PublishSchema(btadmin::Table new_schema) {
+  schema_ = std::make_shared<btadmin::Table const>(std::move(new_schema));
+}
+
+void Table::MarkUnavailable(Status reason) { unavailable_ = std::move(reason); }
 
 Status PrepareTableSchema(btadmin::Table& schema) {
   if (schema.granularity() ==
@@ -171,7 +210,11 @@ Status Table::SampleRowKeys(
    */
   absl::WriterMutexLock lock(&mu_);
 
-  auto maybe_samples = utilities_->SampleRowKeys();
+  auto maybe_operations = data_operations();
+  if (!maybe_operations) {
+    return maybe_operations.status();
+  }
+  auto maybe_samples = (*maybe_operations)->SampleRowKeys();
   if (!maybe_samples) {
     return maybe_samples.status();
   }
@@ -197,12 +240,20 @@ StatusOr<btadmin::Table> Table::ModifyColumnFamilies(
     btadmin::ModifyColumnFamiliesRequest const& request) {
   absl::WriterMutexLock lock(&mu_);
 
-  auto maybe_new_schema = utilities_->ModifyColumnFamilies(request, schema_);
+  auto maybe_operations = admin_operations();
+  if (!maybe_operations) {
+    return maybe_operations.status();
+  }
+  auto maybe_new_schema =
+      (*maybe_operations)->ModifyColumnFamilies(request, *schema_);
   if (!maybe_new_schema) {
+    if (maybe_new_schema.status().code() == StatusCode::kUnavailable) {
+      MarkUnavailable(maybe_new_schema.status());
+    }
     return maybe_new_schema.status();
   }
-  schema_ = *std::move(maybe_new_schema);
-  return schema_;
+  PublishSchema(*maybe_new_schema);
+  return *std::move(maybe_new_schema);
 }
 
 Status Table::Update(google::bigtable::admin::v2::Table const& new_schema,
@@ -232,17 +283,28 @@ Status Table::Update(google::bigtable::admin::v2::Table const& new_schema,
   }
 
   absl::WriterMutexLock lock(&mu_);
+  auto maybe_operations = admin_operations();
+  if (!maybe_operations) {
+    return maybe_operations.status();
+  }
+  auto updated_schema = *schema_;
   FieldMaskUtil::MergeMessageTo(new_schema, to_update,
-                                FieldMaskUtil::MergeOptions(), &schema_);
-  auto s = utilities_->UpdateTable(schema_);
-  if (!s.ok()) return s;
+                                FieldMaskUtil::MergeOptions(), &updated_schema);
+  auto s = (*maybe_operations)->UpdateTable(updated_schema);
+  if (!s.ok()) {
+    if (s.code() == StatusCode::kUnavailable) {
+      MarkUnavailable(s);
+    }
+    return s;
+  }
+  PublishSchema(std::move(updated_schema));
 
   return Status();
 }
 
 Status Table::MutateRow(google::bigtable::v2::MutateRowRequest const& request,
                         Deadline deadline) {
-  DataLock lock(mu_, *utilities_);
+  DataLock lock(mu_, concurrent_data_operations_);
 
   return DoMutationsWithPossibleRollback(request.row_key(), request.mutations(),
                                          deadline);
@@ -260,7 +322,7 @@ Status Table::MutateRows(
 
     Status status;
     {
-      DataLock lock(mu_, *utilities_);
+      DataLock lock(mu_, concurrent_data_operations_);
       status = DoMutationsWithPossibleRollback(entry.row_key(),
                                                entry.mutations(), deadline);
     }
@@ -403,7 +465,12 @@ Status Table::DoMutationsWithPossibleRollback(
                                       absl::StrFormat("%zu", row_key.size())));
   }
 
-  auto maybe_row_transaction = utilities_->NewRowTransaction(row_key, deadline);
+  auto maybe_operations = data_operations();
+  if (!maybe_operations) {
+    return maybe_operations.status();
+  }
+  auto maybe_row_transaction =
+      (*maybe_operations)->NewRowTransaction(row_key, deadline);
   if (!maybe_row_transaction) {
     return maybe_row_transaction.status();
   }
@@ -424,7 +491,7 @@ StatusOr<google::bigtable::v2::CheckAndMutateRowResponse>
 Table::CheckAndMutateRow(
     google::bigtable::v2::CheckAndMutateRowRequest const& request,
     Deadline deadline) {
-  DataLock lock(mu_, *utilities_);
+  DataLock lock(mu_, concurrent_data_operations_);
 
   auto const& row_key = request.row_key();
 
@@ -452,7 +519,12 @@ Table::CheckAndMutateRow(
                                       request.DebugString()));
   }
 
-  auto maybe_row_transaction = utilities_->NewRowTransaction(row_key, deadline);
+  auto maybe_operations = data_operations();
+  if (!maybe_operations) {
+    return maybe_operations.status();
+  }
+  auto maybe_row_transaction =
+      (*maybe_operations)->NewRowTransaction(row_key, deadline);
   if (!maybe_row_transaction) {
     return maybe_row_transaction.status();
   }
@@ -503,12 +575,18 @@ Status Table::ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
   } else {
     row_set = std::make_shared<StringRangeSet>(StringRangeSet::All());
   }
-  DataLock lock(mu_, *utilities_);
+  DataLock lock(mu_, concurrent_data_operations_);
+  auto maybe_operations = data_operations();
+  if (!maybe_operations) {
+    return maybe_operations.status();
+  }
   StatusOr<CellStream> maybe_stream;
   if (request.has_filter()) {
-    maybe_stream = utilities_->CreateCellStream(row_set, request.filter());
+    maybe_stream =
+        (*maybe_operations)->CreateCellStream(row_set, request.filter());
   } else {
-    maybe_stream = utilities_->CreateCellStream(row_set, absl::nullopt);
+    maybe_stream =
+        (*maybe_operations)->CreateCellStream(row_set, absl::nullopt);
   }
 
   if (!maybe_stream) {
@@ -544,25 +622,32 @@ Status Table::ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
 
 StatusOr<std::unique_ptr<TableOperations>> Table::Delete() {
   absl::WriterMutexLock lock(&mu_);
-  if (!utilities_) {
+  if (!operations_) {
     return NotFoundError("No such table",
                          GCP_ERROR_INFO().WithMetadata("table_name", name_));
   }
-  if (schema_.deletion_protection()) {
+  if (schema_->deletion_protection()) {
     return FailedPreconditionError(
         "The table has deletion protection.",
         GCP_ERROR_INFO().WithMetadata("table_name", name_));
   }
-  auto status = utilities_->CommitDeletion();
+  auto status = operations_->CommitDeletion();
   if (!status.ok()) {
+    if (status.code() == StatusCode::kUnavailable) {
+      MarkUnavailable(status);
+    }
     return status;
   }
-  return std::move(utilities_);
+  return std::move(operations_);
 }
 
 Status Table::DropRowRange(
     ::google::bigtable::admin::v2::DropRowRangeRequest const& request) {
   absl::WriterMutexLock lock(&mu_);
+  auto maybe_operations = admin_operations();
+  if (!maybe_operations) {
+    return maybe_operations.status();
+  }
 
   if (!request.has_row_key_prefix() &&
       !request.has_delete_all_data_from_table()) {
@@ -573,8 +658,11 @@ Status Table::DropRowRange(
   }
 
   if (request.has_delete_all_data_from_table()) {
-    Status status = utilities_->RemoveAllDataFromColumnFamilies();
+    Status status = (*maybe_operations)->RemoveAllDataFromColumnFamilies();
     if (!status.ok()) {
+      if (status.code() == StatusCode::kUnavailable) {
+        MarkUnavailable(status);
+      }
       return status;
     }
     return Status();
@@ -595,8 +683,11 @@ Status Table::DropRowRange(
                                       request.DebugString()));
   }
 
-  Status status = utilities_->DropRowRange(row_key_prefix);
+  Status status = (*maybe_operations)->DropRowRange(row_key_prefix);
   if (!status.ok()) {
+    if (status.code() == StatusCode::kUnavailable) {
+      MarkUnavailable(status);
+    }
     return status;
   }
   return Status();
@@ -613,10 +704,14 @@ Table::ReadModifyWriteRow(
             "row_key size", absl::StrFormat("%zu", request.row_key().size())));
   }
 
-  DataLock lock(mu_, *utilities_);
+  DataLock lock(mu_, concurrent_data_operations_);
 
+  auto maybe_operations = data_operations();
+  if (!maybe_operations) {
+    return maybe_operations.status();
+  }
   auto maybe_row_transaction =
-      utilities_->NewRowTransaction(request.row_key(), deadline);
+      (*maybe_operations)->NewRowTransaction(request.row_key(), deadline);
   if (!maybe_row_transaction) {
     return maybe_row_transaction.status();
   }
