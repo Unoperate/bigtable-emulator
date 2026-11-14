@@ -17,12 +17,12 @@
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/match.h"
+#include "absl/synchronization/mutex.h"
 #include "table.h"
 #include <google/bigtable/admin/v2/table.pb.h>
 #include <iostream>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <ostream>
 #include <string>
 #include <utility>
@@ -134,30 +134,36 @@ StatusOr<btadmin::Table> Cluster::CreateTable(std::string const& table_name,
     return st;
   }
   schema.set_name(table_name);
-
-  std::lock_guard<std::mutex> lock(mu_);
-  if (table_by_name_.find(table_name) != table_by_name_.end()) {
-    return google::cloud::internal::AlreadyExistsError(
-        "Table already exists.",
-        GCP_ERROR_INFO().WithMetadata("table_name", table_name));
-  }
-
   st = PrepareTableSchema(schema);
   if (!st.ok()) {
     return st;
   }
 
-  // The cluster lock is held while the storage is created, so that no one
-  // else can create the same table meanwhile.
-  auto maybe_operations = backend_->CreateTable(schema);
-  if (!maybe_operations) {
-    return maybe_operations.status();
+  {
+    absl::MutexLock lock(&mu_);
+    if (shutting_down_) {
+      return UnavailableError("The emulator is shutting down.",
+                              GCP_ERROR_INFO());
+    }
+    if (!table_by_name_.emplace(table_name, nullptr).second) {
+      return google::cloud::internal::AlreadyExistsError(
+          "Table already exists.",
+          GCP_ERROR_INFO().WithMetadata("table_name", table_name));
+    }
   }
 
-  auto table = std::make_shared<Table>(table_name, std::move(schema),
+  // The name is reserved, so the storage is created without the lock.
+  auto maybe_operations = backend_->CreateTable(schema);
+
+  absl::MutexLock lock(&mu_);
+  auto it = table_by_name_.find(table_name);
+  if (!maybe_operations) {
+    table_by_name_.erase(it);
+    return maybe_operations.status();
+  }
+  it->second = std::make_shared<Table>(table_name, std::move(schema),
                                        *std::move(maybe_operations));
-  table_by_name_.emplace(table_name, table);
-  return *table->schema();
+  return *it->second->schema();
 }
 
 StatusOr<std::vector<btadmin::Table>> Cluster::ListTables(
@@ -167,7 +173,7 @@ StatusOr<std::vector<btadmin::Table>> Cluster::ListTables(
 
   std::map<std::string, std::shared_ptr<Table>> table_by_name_copy;
   {
-    std::lock_guard<std::mutex> lock(mu_);
+    absl::ReaderMutexLock lock(&mu_);
     table_by_name_copy = table_by_name_;
   }
   std::vector<btadmin::Table> res;
@@ -176,6 +182,7 @@ StatusOr<std::vector<btadmin::Table>> Cluster::ListTables(
        name_and_table_it != table_by_name_copy.end() &&
        absl::StartsWith(name_and_table_it->first, prefix);
        ++name_and_table_it) {
+    if (!name_and_table_it->second) continue;  // still being created
     auto maybe_view =
         ApplyView(name_and_table_it->first, *name_and_table_it->second, view,
                   btadmin::Table::NAME_ONLY);
@@ -189,39 +196,16 @@ StatusOr<std::vector<btadmin::Table>> Cluster::ListTables(
 
 StatusOr<btadmin::Table> Cluster::GetTable(std::string const& table_name,
                                            btadmin::Table_View view) {
-  auto st = ValidateTableName(table_name);
-  if (!st.ok()) return st;
-  std::shared_ptr<Table> found_table;
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    auto it = table_by_name_.find(table_name);
-    if (it != table_by_name_.end()) {
-      found_table = it->second;
-    }
-  }
-
-  if (!found_table) {
-    return NotFoundError("No such table", GCP_ERROR_INFO().WithMetadata(
-                                              "table_name", table_name));
-  }
-
-  return ApplyView(table_name, *found_table, view, btadmin::Table::SCHEMA_VIEW);
+  auto maybe_table = FindTable(table_name);
+  if (!maybe_table) return maybe_table.status();
+  return ApplyView(table_name, **maybe_table, view,
+                   btadmin::Table::SCHEMA_VIEW);
 }
 
 Status Cluster::DeleteTable(std::string const& table_name) {
-  auto st = ValidateTableName(table_name);
-  if (!st.ok()) return st;
-
-  std::shared_ptr<Table> doomed;
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    auto it = table_by_name_.find(table_name);
-    if (it == table_by_name_.end()) {
-      return NotFoundError("No such table", GCP_ERROR_INFO().WithMetadata(
-                                                "table_name", table_name));
-    }
-    doomed = it->second;
-  }
+  auto maybe_table = FindTable(table_name);
+  if (!maybe_table) return maybe_table.status();
+  auto& doomed = *maybe_table;
 
   // Waits for the requests running on the table, then detaches its storage.
   auto maybe_operations = doomed->Delete();
@@ -230,7 +214,7 @@ Status Cluster::DeleteTable(std::string const& table_name) {
   }
 
   {
-    std::lock_guard<std::mutex> lock(mu_);
+    absl::MutexLock lock(&mu_);
     auto it = table_by_name_.find(table_name);
     if (it != table_by_name_.end() && it->second == doomed) {
       table_by_name_.erase(it);
@@ -241,11 +225,28 @@ Status Cluster::DeleteTable(std::string const& table_name) {
   return Status();
 }
 
-bool Cluster::HasTable(std::string const& table_name) {
-  auto st = ValidateTableName(table_name);
-  if (!st.ok()) return false;
-  std::lock_guard<std::mutex> lock(mu_);
-  return table_by_name_.find(table_name) != table_by_name_.end();
+Status Cluster::UpdateTable(btadmin::Table const& table,
+                            google::protobuf::FieldMask const& mask) {
+  auto maybe_table = FindTable(table.name());
+  if (!maybe_table) return maybe_table.status();
+  return (*maybe_table)->Update(table, mask);
+}
+
+StatusOr<btadmin::Table> Cluster::ModifyColumnFamilies(
+    btadmin::ModifyColumnFamiliesRequest const& request) {
+  auto maybe_table = FindTable(request.name());
+  if (!maybe_table) return maybe_table.status();
+  return (*maybe_table)->ModifyColumnFamilies(request);
+}
+
+Status Cluster::DropRowRange(btadmin::DropRowRangeRequest const& request) {
+  auto maybe_table = FindTable(request.name());
+  if (!maybe_table) return maybe_table.status();
+  return (*maybe_table)->DropRowRange(request);
+}
+
+Status Cluster::CheckTableExists(std::string const& table_name) {
+  return FindTable(table_name).status();
 }
 
 StatusOr<std::shared_ptr<Table>> Cluster::FindTable(
@@ -253,14 +254,51 @@ StatusOr<std::shared_ptr<Table>> Cluster::FindTable(
   auto st = ValidateTableName(table_name);
   if (!st.ok()) return st;
 
+  absl::ReaderMutexLock lock(&mu_);
+  if (shutting_down_) {
+    return UnavailableError("The emulator is shutting down.", GCP_ERROR_INFO());
+  }
+  auto it = table_by_name_.find(table_name);
+  if (it == table_by_name_.end()) {
+    return NotFoundError("No such table", GCP_ERROR_INFO().WithMetadata(
+                                              "table_name", table_name));
+  }
+  if (!it->second) {
+    return FailedPreconditionError(
+        "The table is being created.",
+        GCP_ERROR_INFO().WithMetadata("table_name", table_name));
+  }
+  return it->second;
+}
+
+Status Cluster::Shutdown() {
+  std::map<std::string, std::shared_ptr<Table>> tables;
   {
-    std::lock_guard<std::mutex> lock(mu_);
-    auto it = table_by_name_.find(table_name);
-    if (it != table_by_name_.end()) return it->second;
+    absl::MutexLock lock(&mu_);
+    if (shutting_down_) return Status();
+    shutting_down_ = true;
+    tables = table_by_name_;
   }
 
-  return NotFoundError("No such table",
-                       GCP_ERROR_INFO().WithMetadata("table_name", table_name));
+  backend_->StopBackgroundWork();
+
+  Status result;
+  for (auto& name_and_table : tables) {
+    if (!name_and_table.second) continue;
+    auto status = name_and_table.second->Close();
+    if (!status.ok() && result.ok()) result = std::move(status);
+  }
+
+  auto status = backend_->Shutdown();
+  if (!status.ok() && result.ok()) result = std::move(status);
+  return result;
+}
+
+Cluster::~Cluster() {
+  auto status = Shutdown();
+  if (!status.ok()) {
+    std::cerr << "Cluster shutdown failed: " << status << "\n";
+  }
 }
 
 }  // namespace emulator

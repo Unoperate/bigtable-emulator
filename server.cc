@@ -212,12 +212,8 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
   grpc::Status UpdateTable(grpc::ServerContext* /* context */,
                            btadmin::UpdateTableRequest const* request,
                            google::longrunning::Operation* response) override {
-    auto maybe_table = cluster_->FindTable(request->table().name());
-    if (!maybe_table) {
-      return ToGrpcStatus(maybe_table.status());
-    }
     auto status =
-        (*maybe_table)->Update(request->table(), request->update_mask());
+        cluster_->UpdateTable(request->table(), request->update_mask());
     if (!status.ok()) {
       return ToGrpcStatus(status);
     }
@@ -245,11 +241,7 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
       grpc::ServerContext* /* context */,
       btadmin::ModifyColumnFamiliesRequest const* request,
       btadmin::Table* response) override {
-    auto maybe_table = cluster_->FindTable(request->name());
-    if (!maybe_table) {
-      return ToGrpcStatus(maybe_table.status());
-    }
-    auto maybe_table_res = (*maybe_table)->ModifyColumnFamilies(*request);
+    auto maybe_table_res = cluster_->ModifyColumnFamilies(*request);
     if (!maybe_table_res) {
       return ToGrpcStatus(maybe_table_res.status());
     }
@@ -261,12 +253,7 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
   grpc::Status DropRowRange(grpc::ServerContext* /* context */,
                             btadmin::DropRowRangeRequest const* request,
                             google::protobuf::Empty* /* response */) override {
-    auto maybe_table = cluster_->FindTable(request->name());
-    if (!maybe_table) {
-      return ToGrpcStatus(maybe_table.status());
-    }
-
-    auto status = (*maybe_table)->DropRowRange(*request);
+    auto status = cluster_->DropRowRange(*request);
     if (!status.ok()) {
       return ToGrpcStatus(status);
     }
@@ -278,10 +265,9 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
       grpc::ServerContext* /* context */,
       btadmin::GenerateConsistencyTokenRequest const* request,
       btadmin::GenerateConsistencyTokenResponse* response) override {
-    if (!cluster_->HasTable(request->name())) {
-      return ToGrpcStatus(NotFoundError(
-          "Table does not exist.",
-          GCP_ERROR_INFO().WithMetadata("table_name", request->name())));
+    auto status = cluster_->CheckTableExists(request->name());
+    if (!status.ok()) {
+      return ToGrpcStatus(status);
     }
     response->set_consistency_token("some fake token");
     return grpc::Status::OK;
@@ -291,10 +277,9 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
       grpc::ServerContext* /* context */,
       btadmin::CheckConsistencyRequest const* request,
       btadmin::CheckConsistencyResponse* response) override {
-    if (!cluster_->HasTable(request->name())) {
-      return ToGrpcStatus(NotFoundError(
-          "Table does not exist.",
-          GCP_ERROR_INFO().WithMetadata("table_name", request->name())));
+    auto status = cluster_->CheckTableExists(request->name());
+    if (!status.ok()) {
+      return ToGrpcStatus(status);
     }
     if (request->consistency_token() != "some fake token") {
       return ToGrpcStatus(NotFoundError(
