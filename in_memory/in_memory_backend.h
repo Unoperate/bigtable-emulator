@@ -123,7 +123,8 @@ class InMemoryTableOperations
 
   bool AllowsConcurrentDataOperations() const override { return false; }
 
-  absl::optional<absl::Duration> MaintenanceInterval() const override {
+  absl::optional<std::chrono::milliseconds> MaintenanceInterval()
+      const override {
     return absl::nullopt;
   }
 

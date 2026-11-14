@@ -102,7 +102,8 @@ class PersistentTableOperations
 
   Status CommitDeletion() override { return Status(); }
 
-  absl::optional<absl::Duration> MaintenanceInterval() const override {
+  absl::optional<std::chrono::milliseconds> MaintenanceInterval()
+      const override {
     return absl::nullopt;
   }
 

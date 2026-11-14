@@ -18,7 +18,6 @@
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
-#include "absl/time/time.h"
 #include "absl/types/optional.h"
 #include "column_family.h"
 #include "filter.h"
@@ -159,7 +158,8 @@ class TableOperations : public DataOperations, public AdminOperations {
   virtual bool AllowsConcurrentDataOperations() const = 0;
 
   /// How often to call RunPeriodicMaintenance(); nullopt means never.
-  virtual absl::optional<absl::Duration> MaintenanceInterval() const = 0;
+  virtual absl::optional<std::chrono::milliseconds> MaintenanceInterval()
+      const = 0;
 
   /// A non-OK status makes every request on the table fail.
   virtual Status BackgroundError() const = 0;
