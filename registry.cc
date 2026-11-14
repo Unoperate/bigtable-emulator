@@ -140,7 +140,7 @@ StatusOr<btadmin::Table> Registry::CreateTable(std::string const& table_name,
   }
 
   {
-    absl::MutexLock lock(&mu_);
+    absl::WriterMutexLock lock(&mu_);
     if (shutting_down_) {
       return UnavailableError("The emulator is shutting down.",
                               GCP_ERROR_INFO());
@@ -155,7 +155,7 @@ StatusOr<btadmin::Table> Registry::CreateTable(std::string const& table_name,
   // The name is reserved, so the storage is created without the lock.
   auto maybe_operations = backend_->CreateTable(schema);
 
-  absl::MutexLock lock(&mu_);
+  absl::WriterMutexLock lock(&mu_);
   auto it = table_by_name_.find(table_name);
   if (!maybe_operations) {
     table_by_name_.erase(it);
@@ -214,7 +214,7 @@ Status Registry::DeleteTable(std::string const& table_name) {
   }
 
   {
-    absl::MutexLock lock(&mu_);
+    absl::WriterMutexLock lock(&mu_);
     auto it = table_by_name_.find(table_name);
     if (it != table_by_name_.end() && it->second == doomed) {
       table_by_name_.erase(it);
@@ -274,7 +274,7 @@ StatusOr<std::shared_ptr<Table>> Registry::FindTable(
 Status Registry::Shutdown() {
   std::map<std::string, std::shared_ptr<Table>> tables;
   {
-    absl::MutexLock lock(&mu_);
+    absl::WriterMutexLock lock(&mu_);
     if (shutting_down_) return Status();
     shutting_down_ = true;
     tables = table_by_name_;
