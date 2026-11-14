@@ -29,6 +29,12 @@ namespace bigtable {
 namespace emulator {
 namespace {
 
+BackendOptions PersistentOptions() {
+  BackendOptions options;
+  options.data_dir = "/tmp/";
+  return options;
+}
+
 Status CompareSchemas(::google::bigtable::admin::v2::Table const& A,
                       ::google::bigtable::admin::v2::Table const& B) {
   if (A.name() != B.name()) {
@@ -69,7 +75,8 @@ class ServerTest : public ::testing::Test {
   void SetUp() override {
     // The server restores the tables it finds at startup.
     std::filesystem::remove_all("/tmp/recovery_projects");
-    auto maybe_server = CreateDefaultEmulatorServer("127.0.0.1", 0, true);
+    auto maybe_server =
+        CreateDefaultEmulatorServer("127.0.0.1", 0, PersistentOptions());
     ASSERT_STATUS_OK(maybe_server);
     server_ = std::move(maybe_server.value());
     channel_ = grpc::CreateChannel(
@@ -130,7 +137,8 @@ TEST_F(ServerTest, RecoverEmptyTable) {
   }
 
   server_.reset();
-  auto maybe_server = CreateDefaultEmulatorServer("127.0.0.1", 0, true);
+  auto maybe_server =
+      CreateDefaultEmulatorServer("127.0.0.1", 0, PersistentOptions());
   ASSERT_STATUS_OK(maybe_server);
   server_ = std::move(maybe_server.value());
   channel_ =
@@ -189,7 +197,8 @@ TEST_F(ServerTest, RecoverTableWithColumnFamilies) {
   }
 
   server_.reset();
-  auto maybe_server = CreateDefaultEmulatorServer("127.0.0.1", 0, true);
+  auto maybe_server =
+      CreateDefaultEmulatorServer("127.0.0.1", 0, PersistentOptions());
   ASSERT_STATUS_OK(maybe_server);
   server_ = std::move(maybe_server.value());
   channel_ =
@@ -209,7 +218,8 @@ TEST_F(ServerTest, RecoverTableWithColumnFamilies) {
   }
 
   server_.reset();
-  maybe_server = CreateDefaultEmulatorServer("127.0.0.1", 0, true);
+  maybe_server =
+      CreateDefaultEmulatorServer("127.0.0.1", 0, PersistentOptions());
   ASSERT_STATUS_OK(maybe_server);
   server_ = std::move(maybe_server.value());
   channel_ =
@@ -242,7 +252,8 @@ TEST_F(ServerTest, RecoverTableWithColumnFamilies) {
   }
 
   server_.reset();
-  maybe_server = CreateDefaultEmulatorServer("127.0.0.1", 0, true);
+  maybe_server =
+      CreateDefaultEmulatorServer("127.0.0.1", 0, PersistentOptions());
   ASSERT_STATUS_OK(maybe_server);
   server_ = std::move(maybe_server.value());
   channel_ =

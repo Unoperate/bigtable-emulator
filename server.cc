@@ -34,6 +34,7 @@
 #include <grpcpp/server_builder.h>
 #include <grpcpp/support/status.h>
 #include <grpcpp/support/sync_stream.h>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -47,6 +48,9 @@ namespace emulator {
 
 namespace btproto = ::google::bigtable::v2;
 namespace btadmin = ::google::bigtable::admin::v2;
+
+/// How long Shutdown() waits for running requests.
+constexpr std::chrono::seconds kShutdownGracePeriod(5);
 
 class EmulatorService final : public btproto::Bigtable::Service {
  public:
@@ -299,11 +303,8 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
 class DefaultEmulatorServer : public EmulatorServer {
  public:
   static StatusOr<std::unique_ptr<DefaultEmulatorServer>> Create(
-      std::string const& host, std::uint16_t port, bool persist) {
-    BackendOptions options;
-    if (persist) {
-      options.data_dir = "/tmp/";
-    }
+      std::string const& host, std::uint16_t port,
+      BackendOptions const& options) {
     auto maybe_backend = Backend::Create(options);
     if (!maybe_backend) {
       return maybe_backend.status();
@@ -337,7 +338,10 @@ class DefaultEmulatorServer : public EmulatorServer {
     server_ = builder_.BuildAndStart();
   }
   int bound_port() override { return bound_port_; }
-  void Shutdown() override { server_->Shutdown(); }
+  Status Shutdown() override {
+    server_->Shutdown(std::chrono::system_clock::now() + kShutdownGracePeriod);
+    return cluster_->Shutdown();
+  }
   void Wait() override { server_->Wait(); }
 
  private:
@@ -350,8 +354,9 @@ class DefaultEmulatorServer : public EmulatorServer {
 };
 
 StatusOr<std::unique_ptr<EmulatorServer>> CreateDefaultEmulatorServer(
-    std::string const& host, std::uint16_t port, bool persist) {
-  auto maybe_server = DefaultEmulatorServer::Create(host, port, persist);
+    std::string const& host, std::uint16_t port,
+    BackendOptions const& options) {
+  auto maybe_server = DefaultEmulatorServer::Create(host, port, options);
   if (!maybe_server) {
     return maybe_server.status();
   }

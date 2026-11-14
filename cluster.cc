@@ -282,6 +282,8 @@ Status Cluster::Shutdown() {
 
   backend_->StopBackgroundWork();
 
+  // TODO(prawilny): wait until no CreateTable is in flight (no null entries in
+  // table_by_name_) before shutting the backend down.
   Status result;
   for (auto& name_and_table : tables) {
     if (!name_and_table.second) continue;
