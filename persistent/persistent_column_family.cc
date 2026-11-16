@@ -333,7 +333,7 @@ bool PersistentColumnFamily::RowKeyExists(std::string const& row_key) {
   auto it = std::unique_ptr<rocksdb::Iterator>(
       db_->NewIterator(rocksdb::ReadOptions(), handle_.get()));
 
-  auto const row_prefix = KeyCoder::RowPrefix(row_key);
+  auto const row_prefix = KeyCoder::EscapedRowWithSeparator(row_key);
   it->Seek(row_prefix);
   return it->Valid() && it->key().starts_with(row_prefix);
 }

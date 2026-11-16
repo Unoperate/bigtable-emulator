@@ -180,7 +180,8 @@ Status HasPersistentColumn(
   auto const& cf = std::static_pointer_cast<PersistentColumnFamily>(
       column_family_it->second);
 
-  auto const column_prefix = KeyCoder::ColumnPrefix(row_key, column_qualifier);
+  auto const column_prefix =
+      KeyCoder::EscapedRowColWithSeparator(row_key, column_qualifier);
   auto iter = utilities->GetIterator(cf);
   iter->Seek(column_prefix);
 
@@ -249,7 +250,8 @@ StatusOr<std::map<std::chrono::microseconds, std::string>> GetPersistentColumn(
   auto const& cf = std::static_pointer_cast<PersistentColumnFamily>(
       column_family_it->second);
 
-  auto const column_prefix = KeyCoder::ColumnPrefix(row_key, column_qualifier);
+  auto const column_prefix =
+      KeyCoder::EscapedRowColWithSeparator(row_key, column_qualifier);
   auto iter = utilities->GetIterator(cf);
   iter->Seek(column_prefix);
 

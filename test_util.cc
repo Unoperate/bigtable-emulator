@@ -231,7 +231,7 @@ Status HasPersistentRow(
   auto const& cf = std::static_pointer_cast<PersistentColumnFamily>(
       column_family_it->second);
   auto iter = utilities->GetIterator(cf);
-  std::string const row_prefix = KeyCoder::RowPrefix(row_key);
+  std::string const row_prefix = KeyCoder::EscapedRowWithSeparator(row_key);
   iter->Seek(row_prefix);
   if (!iter->Valid() || !iter->key().starts_with(row_prefix)) {
     return NotFoundError("row key not found in column family",

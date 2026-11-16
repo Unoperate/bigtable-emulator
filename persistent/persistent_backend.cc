@@ -762,7 +762,7 @@ Status PersistentRowTransaction::AddToCell(
   // First, the locking does not belong here, but to MutateRow/s.
   // Second, The whole row should be locked, not only
   // the specific column inside it.
-  std::string const column_prefix = KeyCoder::ColumnPrefix(
+  std::string const column_prefix = KeyCoder::EscapedRowColWithSeparator(
       row_key_, add_to_cell.column_qualifier().raw_value());
   rocksdb::Endpoint start(column_prefix, false);
   rocksdb::Endpoint end(column_prefix, true);
@@ -916,7 +916,7 @@ Status PersistentRowTransaction::DeleteFromColumn(
 
 Status PersistentRowTransaction::DeleteFromRow() {
   bool row_existed = false;
-  std::string const row_prefix = KeyCoder::RowPrefix(row_key_);
+  std::string const row_prefix = KeyCoder::EscapedRowWithSeparator(row_key_);
   rocksdb::Endpoint start(row_prefix, false);
   rocksdb::Endpoint end(row_prefix, true);
 
@@ -977,7 +977,7 @@ Status PersistentRowTransaction::DeleteFromFamily(
   }
 
   auto const& column_family = column_family_it->second;
-  std::string const row_prefix = KeyCoder::RowPrefix(row_key_);
+  std::string const row_prefix = KeyCoder::EscapedRowWithSeparator(row_key_);
   rocksdb::Endpoint start(row_prefix, false);
   rocksdb::Endpoint end(row_prefix, true);
 
@@ -1050,7 +1050,8 @@ PersistentRowTransaction::ReadModifyWriteRow(
 
     auto const& column_family = maybe_column_family.value();
     std::string const column_prefix =
-        KeyCoder::ColumnPrefix(request.row_key(), rule.column_qualifier());
+        KeyCoder::EscapedRowColWithSeparator(request.row_key(),
+                                             rule.column_qualifier());
 
     // 1. Lock the key range
     // TODO(gustaw): Move locking out of mutations.
