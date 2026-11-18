@@ -106,6 +106,7 @@ bool FilteredPersistentColumnFamilyStream::HasValue() const {
 
 CellView const& FilteredPersistentColumnFamilyStream::Value() const {
   InitializeIfNeeded();
+  assert(curr_decoded_key_.has_value());
   auto const& curr_key = *curr_decoded_key_;
   if (!cur_value_) {
     cur_value_ = CellView(curr_key.row, column_family_name_, curr_key.col,
@@ -118,11 +119,7 @@ CellView const& FilteredPersistentColumnFamilyStream::Value() const {
 bool FilteredPersistentColumnFamilyStream::Next(NextMode mode) {
   InitializeIfNeeded();
   cur_value_.reset();
-
-  // API specifies that false is returned only for an unsupported op.
-  if (!curr_decoded_key_.has_value()) {
-    return true;
-  }
+  assert(curr_decoded_key_.has_value());
 
   auto const& curr_key_value = *curr_decoded_key_;
   if (mode == NextMode::kCell) {

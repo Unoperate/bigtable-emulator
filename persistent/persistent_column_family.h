@@ -108,7 +108,7 @@ class FilteredPersistentColumnFamilyStream : public FilteredColumnFamilyStream {
                    StringRangeSet::Range::StartLess>::const_iterator
       col_filter_pos_;
   mutable std::set<TimestampRangeSet::Range,
-                   TimestampRangeSet::Range::StartLess>::reverse_iterator
+                   TimestampRangeSet::Range::StartLess>::const_reverse_iterator
       ts_filter_pos_;
   mutable absl::optional<std::string> current_row_key_tracker_;
   mutable absl::optional<std::string> current_col_key_tracker_;

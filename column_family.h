@@ -214,9 +214,9 @@ class FilteredColumnFamilyStream : public AbstractCellStreamImpl {
   std::string column_family_name_;
   std::shared_ptr<StringRangeSet const> row_ranges_;
   std::vector<std::shared_ptr<re2::RE2 const>> row_regexes_;
-  mutable StringRangeSet column_ranges_;
+  StringRangeSet column_ranges_;
   std::vector<std::shared_ptr<re2::RE2 const>> column_regexes_;
-  mutable TimestampRangeSet timestamp_ranges_;
+  TimestampRangeSet timestamp_ranges_;
   mutable bool initialized_{false};
 };
 

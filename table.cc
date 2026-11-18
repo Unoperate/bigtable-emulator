@@ -203,10 +203,10 @@ Status Table::SampleRowKeys(
     grpc::ServerWriter<google::bigtable::v2::SampleRowKeysResponse>* writer)
     const {
   /**
-   * For Persistent Table, CreateCellStream will create new RocksDB Iterator.
-   * However, each iterator can work on a different version of data,
-   * so for simplicity let's just acquire the exclusive lock (on the
-   * assumption that SampleRowKeys won't be invoked often).
+   * For Persistent Table, SampleRowKeys creates several streams, each
+   * with its own snapshot, so they can see different versions of data. For
+   * simplicity let's just acquire the exclusive lock (on the assumption that
+   * SampleRowKeys won't be invoked often).
    */
   // TODO(prawilny): fix this.
   absl::WriterMutexLock lock(&mu_);
