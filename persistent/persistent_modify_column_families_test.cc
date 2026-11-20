@@ -31,16 +31,15 @@ namespace {
 
 constexpr char const* kTableName =
     "persistent_modify_cf_projects/test/instances/test/tables/test";
-constexpr char const* kDataRoot = "/tmp/";
 
 class PersistentModifyColumnFamiliesTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    std::filesystem::remove_all("/tmp/persistent_modify_cf_projects");
+    std::filesystem::remove_all(TestDataDir());
   }
 
   void TearDown() override {
-    std::filesystem::remove_all("/tmp/persistent_modify_cf_projects");
+    std::filesystem::remove_all(TestDataDir());
   }
 
   static StatusOr<std::shared_ptr<Table>> CreatePersistentTable(

@@ -29,10 +29,10 @@ std::string BackendName(::testing::TestParamInfo<bool> const& info) {
 class ConditionalMutations : public ::testing::TestWithParam<bool> {
  protected:
   void SetUp() override {
-    std::filesystem::remove_all("/tmp/conditional_projects");
+    std::filesystem::remove_all(TestDataDir());
   }
   void TearDown() override {
-    std::filesystem::remove_all("/tmp/conditional_projects");
+    std::filesystem::remove_all(TestDataDir());
   }
 };
 

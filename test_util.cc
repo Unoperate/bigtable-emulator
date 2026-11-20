@@ -10,6 +10,8 @@
 #include "table.h"
 #include <google/bigtable/admin/v2/table.pb.h>
 #include <google/bigtable/v2/bigtable.pb.h>
+#include <gtest/gtest.h>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -31,12 +33,17 @@ StatusOr<std::shared_ptr<Table>> CreateTable(
   return CreateTable(std::move(schema), should_persist);
 }
 
+std::string TestDataDir() {
+  auto const* info = ::testing::UnitTest::GetInstance()->current_test_info();
+  return std::filesystem::path(::testing::TempDir()) /
+         (std::string(info->test_suite_name()) + "_" + info->name());
+}
+
 StatusOr<std::shared_ptr<Table>> CreateTable(
-    ::google::bigtable::admin::v2::Table schema, bool should_persist,
-    std::string const& data_root) {
+    ::google::bigtable::admin::v2::Table schema, bool should_persist) {
   BackendOptions options;
   if (should_persist) {
-    options.data_dir = data_root;
+    options.data_dir = TestDataDir();
   }
   auto maybe_backend = Backend::Create(options);
   if (!maybe_backend) {
@@ -51,12 +58,11 @@ StatusOr<std::shared_ptr<Table>> CreateTable(
                                  *std::move(maybe_operations));
 }
 
-StatusOr<std::shared_ptr<Table>> LoadTable(std::string const& table_name,
-                                           std::string const& data_root) {
+StatusOr<std::shared_ptr<Table>> LoadTable(std::string const& table_name) {
   ::google::bigtable::admin::v2::Table schema;
   schema.set_name(table_name);
   auto maybe_operations =
-      PersistentTableOperations::OpenExisting(data_root, schema);
+      PersistentTableOperations::OpenExisting(TestDataDir(), schema);
   if (!maybe_operations) {
     return maybe_operations.status();
   }

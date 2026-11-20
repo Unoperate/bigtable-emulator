@@ -31,7 +31,7 @@ namespace {
 
 BackendOptions PersistentOptions() {
   BackendOptions options;
-  options.data_dir = "/tmp/";
+  options.data_dir = TestDataDir();
   return options;
 }
 
@@ -74,7 +74,7 @@ class ServerTest : public ::testing::Test {
 
   void SetUp() override {
     // The server restores the tables it finds at startup.
-    std::filesystem::remove_all("/tmp/recovery_projects");
+    std::filesystem::remove_all(TestDataDir());
     auto maybe_server =
         CreateDefaultEmulatorServer("127.0.0.1", 0, PersistentOptions());
     ASSERT_STATUS_OK(maybe_server);
@@ -100,11 +100,11 @@ constexpr char const* kModifyTableName =
 class PersistentModifyColumnFamiliesRecoveryTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    std::filesystem::remove_all("/tmp/recovery_projects");
+    std::filesystem::remove_all(TestDataDir());
   }
 
   void TearDown() override {
-    std::filesystem::remove_all("/tmp/recovery_projects");
+    std::filesystem::remove_all(TestDataDir());
   }
 
   static StatusOr<std::shared_ptr<Table>> CreatePersistentTable(
@@ -157,7 +157,7 @@ TEST_F(ServerTest, RecoverEmptyTable) {
     ASSERT_EQ(Status(), CompareSchemas(empty_schema, response));
   }
 
-  std::filesystem::remove_all("/tmp/recovery_projects");
+  std::filesystem::remove_all(TestDataDir());
 }
 
 TEST_F(ServerTest, RecoverTableWithColumnFamilies) {
@@ -290,7 +290,7 @@ TEST_F(ServerTest, RecoverTableWithColumnFamilies) {
     ASSERT_TRUE(found_b);
   }
 
-  std::filesystem::remove_all("/tmp/recovery_projects");
+  std::filesystem::remove_all(TestDataDir());
 }
 
 TEST_F(PersistentModifyColumnFamiliesRecoveryTest, SchemaPersistsAcrossReload) {
@@ -313,7 +313,7 @@ TEST_F(PersistentModifyColumnFamiliesRecoveryTest, SchemaPersistsAcrossReload) {
   ASSERT_STATUS_OK(table->Close());
   table.reset();
 
-  auto maybe_loaded = LoadTable(kModifyTableName, "/tmp/");
+  auto maybe_loaded = LoadTable(kModifyTableName);
   ASSERT_STATUS_OK(maybe_loaded);
   auto loaded_table = maybe_loaded.value();
 
@@ -351,7 +351,7 @@ TEST_F(PersistentModifyColumnFamiliesRecoveryTest,
   ASSERT_STATUS_OK(table->Close());
   table.reset();
 
-  auto maybe_loaded = LoadTable(kModifyTableName, "/tmp/");
+  auto maybe_loaded = LoadTable(kModifyTableName);
   ASSERT_STATUS_OK(maybe_loaded);
   auto loaded_table = maybe_loaded.value();
 
@@ -387,7 +387,7 @@ TEST_F(PersistentModifyColumnFamiliesRecoveryTest,
   ASSERT_STATUS_OK(table->Close());
   table.reset();
 
-  auto maybe_loaded = LoadTable(kModifyTableName, "/tmp/");
+  auto maybe_loaded = LoadTable(kModifyTableName);
   ASSERT_STATUS_OK(maybe_loaded);
   auto loaded_table = maybe_loaded.value();
 

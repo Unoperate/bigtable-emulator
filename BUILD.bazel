@@ -43,10 +43,22 @@ cc_binary(
     ],
 )
 
+cc_library(
+    name = "bigtable_emulator_test_common",
+    testonly = True,
+    srcs = bigtable_emulator_test_common_srcs,
+    hdrs = bigtable_emulator_test_common_hdrs,
+    deps = [
+        ":bigtable_emulator_common",
+        "@com_google_googletest//:gtest",
+    ],
+)
+
 gen_cc_tests(
     srcs = bigtable_emulator_unit_tests,
     deps = [
         ":bigtable_emulator_common",
+        ":bigtable_emulator_test_common",
         "@com_github_grpc_grpc//:grpc",
         "@com_github_grpc_grpc//:grpc++",
         "@com_google_absl//absl/flags:flag",

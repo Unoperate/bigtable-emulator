@@ -157,7 +157,7 @@ TEST(FilteredTableStream, OtherFiltersArePropagated) {
 TEST(PersistentCellStream, CreateCellStreamIgnoresLaterWrites) {
   auto constexpr kTableName =
       "snapshot_projects/test/instances/test/tables/test";
-  std::filesystem::remove_all("/tmp/snapshot_projects");
+  std::filesystem::remove_all(TestDataDir());
 
   std::vector<std::string> values;
   {
@@ -184,7 +184,7 @@ TEST(PersistentCellStream, CreateCellStreamIgnoresLaterWrites) {
       values.push_back(stream->Value().value());
     }
   }
-  std::filesystem::remove_all("/tmp/snapshot_projects");
+  std::filesystem::remove_all(TestDataDir());
 
   EXPECT_EQ((std::vector<std::string>{"old", "old"}), values);
 }
