@@ -383,12 +383,8 @@ std::string BackendName(::testing::TestParamInfo<bool> const& info) {
 /// one.
 class MutationsTest : public ::testing::TestWithParam<bool> {
  protected:
-  void SetUp() override {
-    std::filesystem::remove_all(TestDataDir());
-  }
-  void TearDown() override {
-    std::filesystem::remove_all(TestDataDir());
-  }
+  void SetUp() override { std::filesystem::remove_all(TestDataDir()); }
+  void TearDown() override { std::filesystem::remove_all(TestDataDir()); }
 };
 
 class TransactionRollback : public MutationsTest {};

@@ -44,6 +44,10 @@ inline std::chrono::microseconds NowTruncatedToMillis() {
 
 class FilteredColumnFamilyStream;
 
+/// Fails unless `value_type` is an aggregate the emulator supports: Sum, Min
+/// or Max.
+Status ValidateValueType(google::bigtable::admin::v2::Type const& value_type);
+
 /**
  * Objects of this class hold contents of a column family indexed by rows.
  *

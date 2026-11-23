@@ -324,9 +324,9 @@ TEST(KeyCoderTest, DecodeRejectsMissingTerminator) {
 }
 
 TEST(KeyCoderTest, DecodeRejectsInvalidEscape) {
-  EXPECT_THAT(KeyCoder::Decode("a\0\x02\0\x01"s + "col\0\x01"s +
-                               std::string(8, '\0')),
-              StatusIs(StatusCode::kInternal, HasSubstr("invalid escape")));
+  EXPECT_THAT(
+      KeyCoder::Decode("a\0\x02\0\x01"s + "col\0\x01"s + std::string(8, '\0')),
+      StatusIs(StatusCode::kInternal, HasSubstr("invalid escape")));
 }
 
 TEST(KeyCoderTest, DecodeRejectsMissingColumn) {

@@ -59,15 +59,25 @@ StatusOr<std::shared_ptr<Table>> CreateTable(
 }
 
 StatusOr<std::shared_ptr<Table>> LoadTable(std::string const& table_name) {
-  ::google::bigtable::admin::v2::Table schema;
-  schema.set_name(table_name);
-  auto maybe_operations =
-      PersistentTableOperations::OpenExisting(TestDataDir(), schema);
-  if (!maybe_operations) {
-    return maybe_operations.status();
+  BackendOptions options;
+  options.data_dir = TestDataDir();
+  auto maybe_backend = PersistentBackend::Open(options);
+  if (!maybe_backend) {
+    return maybe_backend.status();
   }
-  return std::make_shared<Table>(table_name, std::move(schema),
-                                 *std::move(maybe_operations));
+  auto maybe_restored = (*maybe_backend)->Restore();
+  if (!maybe_restored) {
+    return maybe_restored.status();
+  }
+  for (auto& restored : *maybe_restored) {
+    if (restored.name == table_name) {
+      return std::make_shared<Table>(std::move(restored.name),
+                                     std::move(restored.schema),
+                                     std::move(restored.operations));
+    }
+  }
+  return NotFoundError("No such table",
+                       GCP_ERROR_INFO().WithMetadata("table_name", table_name));
 }
 
 Status SetCells(

@@ -60,7 +60,7 @@ int main(int argc, char* argv[]) {
 
   auto& server = maybe_server.value();
 
-  struct sigaction action {};
+  struct sigaction action{};
   action.sa_handler = HandleShutdownSignal;
   action.sa_flags = SA_RESETHAND;
   sigemptyset(&action.sa_mask);

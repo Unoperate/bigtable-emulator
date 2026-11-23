@@ -173,8 +173,7 @@ TEST(PersistentCellStream, CreateCellStreamIgnoresLaterWrites) {
     ASSERT_STATUS_OK(SetCells(table, kTableName, "row", before));
 
     auto stream = table->GetUtilities()->CreateCellStream(
-        std::make_shared<StringRangeSet>(StringRangeSet::All()),
-        absl::nullopt);
+        std::make_shared<StringRangeSet>(StringRangeSet::All()), absl::nullopt);
     ASSERT_STATUS_OK(stream);
 
     std::vector<SetCellParams> after = {{"fam2", "col", 2000, "new"}};

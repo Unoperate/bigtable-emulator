@@ -49,6 +49,10 @@ bool MatchesAll(std::string_view value,
 
 }  // namespace
 
+std::string RocksDbColumnFamilyName(std::string const& column_family_name) {
+  return "cf_" + column_family_name;
+}
+
 StatusOr<std::shared_ptr<PersistentColumnFamily>>
 PersistentColumnFamily::Create(std::shared_ptr<rocksdb::TransactionDB> db,
                                rocksdb::ColumnFamilyOptions const& opts,
@@ -57,7 +61,8 @@ PersistentColumnFamily::Create(std::shared_ptr<rocksdb::TransactionDB> db,
   pcf.db_ = std::move(db);
 
   rocksdb::ColumnFamilyHandle* raw = nullptr;
-  auto status = pcf.db_->CreateColumnFamily(opts, name, &raw);
+  auto status =
+      pcf.db_->CreateColumnFamily(opts, RocksDbColumnFamilyName(name), &raw);
   if (!status.ok()) {
     return InternalError("Failed to create Column Family: " + status.ToString(),
                          GCP_ERROR_INFO().WithMetadata("cf name", name));
@@ -259,8 +264,8 @@ void FilteredPersistentColumnFamilyStream::InitializeIfNeeded() const {
 StatusOr<std::shared_ptr<PersistentColumnFamily>>
 PersistentColumnFamily::ConstructAggregateColumnFamily(
     google::bigtable::admin::v2::Type const& value_type,
-    std::shared_ptr<rocksdb::TransactionDB> db_, std::string const& name) {
-  rocksdb::ColumnFamilyOptions opts;
+    std::shared_ptr<rocksdb::TransactionDB> db_,
+    rocksdb::ColumnFamilyOptions const& opts, std::string const& name) {
   auto maybe_cf = Create(std::move(db_), opts, name);
   if (!maybe_cf) {
     return InternalError(
