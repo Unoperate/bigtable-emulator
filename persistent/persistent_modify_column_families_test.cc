@@ -118,7 +118,7 @@ TEST_F(PersistentModifyColumnFamiliesTest,
 
   auto reopened = LoadTable(kTableName);
   ASSERT_STATUS_OK(reopened);
-  EXPECT_EQ((*reopened)->schema()->column_families().count("f"), 1);
+  EXPECT_EQ((*reopened)->Schema()->column_families().count("f"), 1);
   EXPECT_THAT(HasPersistentRow(*reopened, "f", "row"),
               StatusIs(StatusCode::kNotFound));
   ASSERT_STATUS_OK((*reopened)->Close());
