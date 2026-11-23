@@ -325,7 +325,7 @@ TEST_F(PersistentModifyColumnFamiliesRecoveryTest, SchemaPersistsAcrossReload) {
   ASSERT_STATUS_OK(maybe_loaded);
   auto const& loaded_table = maybe_loaded.value();
 
-  auto schema = *loaded_table->schema();
+  auto schema = *loaded_table->Schema();
   EXPECT_EQ(3, schema.column_families().size());
   EXPECT_TRUE(schema.column_families().count("fam_initial"));
   EXPECT_TRUE(schema.column_families().count("fam_a"));

@@ -68,7 +68,7 @@ StatusOr<btadmin::Table> ApplyView(std::string const& table_name,
     case btadmin::Table::SCHEMA_VIEW: {
       btadmin::Table res;
       res.set_name(table_name);
-      auto before_view = table.schema();
+      auto before_view = table.Schema();
       *res.mutable_column_families() = before_view->column_families();
       res.set_granularity(before_view->granularity());
       return res;
@@ -77,11 +77,11 @@ StatusOr<btadmin::Table> ApplyView(std::string const& table_name,
     case btadmin::Table::ENCRYPTION_VIEW: {
       btadmin::Table res;
       res.set_name(table_name);
-      *res.mutable_cluster_states() = table.schema()->cluster_states();
+      *res.mutable_cluster_states() = table.Schema()->cluster_states();
       return res;
     }
     case btadmin::Table::FULL:
-      return *table.schema();
+      return *table.Schema();
     default:
       return google::cloud::internal::UnimplementedError(
           "Unsupported view.",
@@ -183,7 +183,7 @@ StatusOr<btadmin::Table> Registry::CreateTable(std::string const& table_name,
   }
   it->second = std::make_shared<Table>(table_name, std::move(schema),
                                        *std::move(maybe_operations));
-  return *it->second->schema();
+  return *it->second->Schema();
 }
 
 StatusOr<std::vector<btadmin::Table>> Registry::ListTables(

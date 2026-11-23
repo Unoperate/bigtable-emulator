@@ -117,10 +117,8 @@ Table::Table(std::string name, btadmin::Table schema,
       operations_(std::move(operations)),
       schema_(std::make_shared<btadmin::Table const>(std::move(schema))) {}
 
-std::shared_ptr<btadmin::Table const> Table::schema() const {
-  // TODO(prawilny): this read races with PublishSchema(); make the pointer
-  // swap atomic.
-  return schema_;
+std::shared_ptr<btadmin::Table const> Table::Schema() const {
+  return std::atomic_load(&schema_);
 }
 
 Status Table::Close() {
@@ -161,7 +159,8 @@ StatusOr<AdminOperations*> Table::AdminOperations() {
 }
 
 void Table::PublishSchema(btadmin::Table new_schema) {
-  schema_ = std::make_shared<btadmin::Table const>(std::move(new_schema));
+  std::atomic_store(
+      &schema_, std::make_shared<btadmin::Table const>(std::move(new_schema)));
 }
 
 void Table::MarkUnavailable() { unavailable_.store(true); }
@@ -256,7 +255,7 @@ StatusOr<btadmin::Table> Table::ModifyColumnFamilies(
     return maybe_operations.status();
   }
   auto maybe_new_schema =
-      (*maybe_operations)->ModifyColumnFamilies(request, *schema_);
+      (*maybe_operations)->ModifyColumnFamilies(request, *Schema());
   if (!maybe_new_schema) {
     if (maybe_new_schema.status().code() == StatusCode::kUnavailable) {
       MarkUnavailable();
@@ -298,7 +297,7 @@ Status Table::Update(google::bigtable::admin::v2::Table const& new_schema,
   if (!maybe_operations) {
     return maybe_operations.status();
   }
-  auto updated_schema = *schema_;
+  auto updated_schema = *Schema();
   FieldMaskUtil::MergeMessageTo(new_schema, to_update,
                                 FieldMaskUtil::MergeOptions(), &updated_schema);
   auto s = (*maybe_operations)->UpdateTable(updated_schema);
@@ -637,7 +636,7 @@ StatusOr<std::unique_ptr<TableOperations>> Table::Delete() {
   if (!maybe_operations) {
     return maybe_operations.status();
   }
-  if (schema_->deletion_protection()) {
+  if (Schema()->deletion_protection()) {
     return FailedPreconditionError(
         "The table has deletion protection.",
         GCP_ERROR_INFO().WithMetadata("table_name", name_));

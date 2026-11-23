@@ -51,7 +51,7 @@ class Table {
   std::string const& name() const { return name_; }
 
   /// Takes no table lock.
-  std::shared_ptr<google::bigtable::admin::v2::Table const> schema() const;
+  std::shared_ptr<google::bigtable::admin::v2::Table const> Schema() const;
 
   Status CheckAvailable() const;
   /// Until restart.
@@ -134,6 +134,7 @@ class Table {
   std::unique_ptr<TableOperations> operations_;
   std::atomic<bool> unavailable_{false};
 
+  /// Access only via std::atomic_load and std::atomic_store.
   std::shared_ptr<google::bigtable::admin::v2::Table const> schema_;
 };
 
