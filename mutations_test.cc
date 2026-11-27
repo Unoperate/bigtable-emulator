@@ -18,6 +18,7 @@
 #include "google/cloud/status_or.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "absl/strings/str_format.h"
+#include "absl/types/optional.h"
 #include "column_family.h"
 #include "in_memory/in_memory_backend.h"
 #include "in_memory/in_memory_column_family.h"
@@ -844,11 +845,11 @@ TEST_P(TransactionRollback, DeleteFromFamilyRollback) {
   ASSERT_STATUS_OK(HasRow(table, column_family_name, row_key));
 }
 
-::google::bigtable::v2::TimestampRange* NewTimestampRange(int64_t start,
-                                                          int64_t end) {
+::google::bigtable::v2::TimestampRange* NewTimestampRange(
+    int64_t start, absl::optional<int64_t> end) {
   auto* range = new (::google::bigtable::v2::TimestampRange);
   range->set_start_timestamp_micros(start);
-  range->set_end_timestamp_micros(end);
+  if (end.has_value()) range->set_end_timestamp_micros(*end);
 
   return range;
 }
@@ -894,6 +895,233 @@ TEST_P(TransactionRollback, DeleteFromColumnBasicFunction) {
 
   status = HasColumn(table, column_family_name, row_key, column_qualifier);
   ASSERT_NE(Status(), status);
+}
+
+TEST_P(TransactionRollback, DeleteFromColumnDoesntDeleteAcrossRows) {
+  auto const* const table_name =
+      "mutation_projects/test/instances/test/tables/test";
+  auto const* const row_key_a = "a";
+  auto const* const row_key_b = "b";
+  auto const* const column_family_name = "test";
+  auto const* const column_qualifier = "test";
+  auto const* data = "test";
+
+  std::vector<std::string> column_families = {column_family_name};
+  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+
+  ASSERT_STATUS_OK(maybe_table);
+  auto table = maybe_table.value();
+
+  std::vector<SetCellParams> v = {
+      {column_family_name, column_qualifier, 1000, data},
+      {column_family_name, column_qualifier, 2000, data},
+      {column_family_name, column_qualifier, 3000, data},
+  };
+
+  ASSERT_STATUS_OK(SetCells(table, table_name, row_key_a, v));
+  ASSERT_STATUS_OK(SetCells(table, table_name, row_key_b, v));
+  for (auto const* row_key : {row_key_a, row_key_b}) {
+    for (int64_t ts : {1000, 2000, 3000}) {
+      ASSERT_STATUS_OK(HasCell(table, column_family_name, row_key,
+                               column_qualifier, ts, data));
+    }
+  }
+
+  std::vector<DeleteFromColumnParams> dv = {
+      {column_family_name, column_qualifier,
+       NewTimestampRange(v[0].timestamp_micros, v[2].timestamp_micros + 1000)}};
+
+  ASSERT_STATUS_OK(DeleteFromColumns(table, table_name, row_key_b, dv));
+
+  ASSERT_THAT(HasColumn(table, column_family_name, row_key_b, column_qualifier),
+              StatusIs(StatusCode::kNotFound));
+  ASSERT_STATUS_OK(
+      HasColumn(table, column_family_name, row_key_a, column_qualifier));
+}
+
+TEST_P(TransactionRollback, DeleteFromColumnWithoutTimeRange) {
+  auto const* const table_name =
+      "mutation_projects/test/instances/test/tables/test";
+  auto const* const row_key = "a";
+  auto const* const column_family_name = "test";
+  auto const* const column_qualifier = "test";
+  auto const* data = "test";
+
+  std::vector<std::string> column_families = {column_family_name};
+  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+
+  ASSERT_STATUS_OK(maybe_table);
+  auto table = maybe_table.value();
+
+  std::vector<SetCellParams> v = {
+      {column_family_name, column_qualifier, 1000, data},
+      {column_family_name, column_qualifier, 2000, data},
+      {column_family_name, column_qualifier, 3000, data},
+  };
+
+  ASSERT_STATUS_OK(SetCells(table, table_name, row_key, v));
+  for (int64_t ts : {1000, 2000, 3000}) {
+    ASSERT_STATUS_OK(HasCell(table, column_family_name, row_key,
+                             column_qualifier, ts, data));
+  }
+
+  std::vector<DeleteFromColumnParams> dv = {
+      {column_family_name, column_qualifier, nullptr}};
+
+  ASSERT_STATUS_OK(DeleteFromColumns(table, table_name, row_key, dv));
+
+  ASSERT_THAT(HasColumn(table, column_family_name, row_key, column_qualifier),
+              StatusIs(StatusCode::kNotFound));
+}
+
+TEST_P(TransactionRollback, DeleteFromColumnWithUnspecifiedEndTimestamp) {
+  auto const* const table_name =
+      "mutation_projects/test/instances/test/tables/test";
+  auto const* const row_key = "a";
+  auto const* const column_family_name = "test";
+  auto const* const column_qualifier = "test";
+  auto const* data = "test";
+
+  std::vector<std::string> column_families = {column_family_name};
+  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+
+  ASSERT_STATUS_OK(maybe_table);
+  auto table = maybe_table.value();
+
+  std::vector<SetCellParams> v = {
+      {column_family_name, column_qualifier, 1000, data},
+      {column_family_name, column_qualifier, 2000, data},
+      {column_family_name, column_qualifier, 3000, data},
+  };
+
+  ASSERT_STATUS_OK(SetCells(table, table_name, row_key, v));
+  for (int64_t ts : {1000, 2000, 3000}) {
+    ASSERT_STATUS_OK(HasCell(table, column_family_name, row_key,
+                             column_qualifier, ts, data));
+  }
+
+  std::vector<DeleteFromColumnParams> dv = {
+      {column_family_name, column_qualifier,
+       NewTimestampRange(v[1].timestamp_micros, absl::nullopt)}};
+
+  ASSERT_STATUS_OK(DeleteFromColumns(table, table_name, row_key, dv));
+
+  ASSERT_STATUS_OK(HasCell(table, column_family_name, row_key, column_qualifier,
+                           1000, data));
+  for (int64_t ts : {2000, 3000}) {
+    ASSERT_THAT(
+        HasCell(table, column_family_name, row_key, column_qualifier, ts, data),
+        StatusIs(StatusCode::kNotFound));
+  }
+}
+
+TEST_P(TransactionRollback, DeleteFromColumnOnlyDeletesTargetColumn) {
+  auto const* const table_name =
+      "mutation_projects/test/instances/test/tables/test";
+  auto const* data = "test";
+
+  std::vector<std::string> column_families = {"test", "other"};
+  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+
+  ASSERT_STATUS_OK(maybe_table);
+  auto table = maybe_table.value();
+
+  std::vector<SetCellParams> row_a = {
+      {"test", "test", 1000, data},
+      {"test", "test2", 1000, data},
+      {"other", "test", 1000, data},
+  };
+  std::vector<SetCellParams> row_ab = {{"test", "test", 1000, data}};
+  ASSERT_STATUS_OK(SetCells(table, table_name, "a", row_a));
+  ASSERT_STATUS_OK(SetCells(table, table_name, "ab", row_ab));
+
+  std::vector<DeleteFromColumnParams> dv = {{"test", "test", nullptr}};
+  ASSERT_STATUS_OK(DeleteFromColumns(table, table_name, "a", dv));
+
+  ASSERT_THAT(HasColumn(table, "test", "a", "test"),
+              StatusIs(StatusCode::kNotFound));
+  ASSERT_STATUS_OK(HasCell(table, "test", "a", "test2", 1000, data));
+  ASSERT_STATUS_OK(HasCell(table, "other", "a", "test", 1000, data));
+  ASSERT_STATUS_OK(HasCell(table, "test", "ab", "test", 1000, data));
+}
+
+TEST_P(TransactionRollback, DeleteFromColumnDeletesCellSetInSameRequest) {
+  auto const* const table_name =
+      "mutation_projects/test/instances/test/tables/test";
+  auto const* const row_key = "a";
+  auto const* const column_family_name = "test";
+  auto const* const column_qualifier = "test";
+
+  std::vector<std::string> column_families = {column_family_name};
+  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+
+  ASSERT_STATUS_OK(maybe_table);
+  auto table = maybe_table.value();
+
+  ::google::bigtable::v2::MutateRowRequest request;
+  request.set_table_name(table_name);
+  request.set_row_key(row_key);
+  auto* set_cell = request.add_mutations()->mutable_set_cell();
+  set_cell->set_family_name(column_family_name);
+  set_cell->set_column_qualifier(column_qualifier);
+  set_cell->set_timestamp_micros(1000);
+  set_cell->set_value("test");
+  auto* delete_from_column =
+      request.add_mutations()->mutable_delete_from_column();
+  delete_from_column->set_family_name(column_family_name);
+  delete_from_column->set_column_qualifier(column_qualifier);
+
+  ASSERT_STATUS_OK(table->MutateRow(request, kNoDeadline));
+
+  ASSERT_THAT(HasColumn(table, column_family_name, row_key, column_qualifier),
+              StatusIs(StatusCode::kNotFound));
+}
+
+TEST_P(TransactionRollback, DeleteFromColumnPartial) {
+  auto const* const table_name =
+      "mutation_projects/test/instances/test/tables/test";
+  auto const* const row_key = "a";
+  auto const* const column_family_name = "test";
+  auto const* const column_qualifier = "test";
+  auto const* data = "test";
+
+  std::vector<std::string> column_families = {column_family_name};
+  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+
+  ASSERT_STATUS_OK(maybe_table);
+  auto table = maybe_table.value();
+
+  std::vector<SetCellParams> v = {
+      {column_family_name, column_qualifier, 1000, data},
+      {column_family_name, column_qualifier, 2000, data},
+      {column_family_name, column_qualifier, 3000, data},
+      {column_family_name, column_qualifier, 4000, data},
+      {column_family_name, column_qualifier, 5000, data},
+      {column_family_name, column_qualifier, 6000, data},
+      {column_family_name, column_qualifier, 7000, data},
+  };
+
+  ASSERT_STATUS_OK(SetCells(table, table_name, row_key, v));
+  for (auto const& cell : v) {
+    ASSERT_STATUS_OK(HasCell(table, column_family_name, row_key,
+                             column_qualifier, cell.timestamp_micros, data));
+  }
+
+  std::vector<DeleteFromColumnParams> dv = {
+      {column_family_name, column_qualifier,
+       NewTimestampRange(v[2].timestamp_micros, v[6].timestamp_micros)}};
+
+  ASSERT_STATUS_OK(DeleteFromColumns(table, table_name, row_key, dv));
+
+  for (int64_t ts : {1000, 2000, 7000}) {
+    ASSERT_STATUS_OK(HasCell(table, column_family_name, row_key,
+                             column_qualifier, ts, data));
+  }
+  for (int64_t ts : {3000, 4000, 5000, 6000}) {
+    ASSERT_THAT(
+        HasCell(table, column_family_name, row_key, column_qualifier, ts, data),
+        StatusIs(StatusCode::kNotFound));
+  }
 }
 
 // Does DeleteFromColumn rollback work?

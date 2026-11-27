@@ -999,9 +999,18 @@ Status PersistentRowTransaction::DeleteFromColumn(
   if (!maybe_column_family.ok()) {
     return maybe_column_family.status();
   }
+  auto internal_error = [&](std::string const& message) {
+    return InternalError(
+        "Failed to delete from column: " + message,
+        GCP_ERROR_INFO()
+            .WithMetadata("row key", row_key_)
+            .WithMetadata("column family", delete_from_column.family_name())
+            .WithMetadata("column qualifier",
+                          delete_from_column.column_qualifier()));
+  };
 
-  uint64_t start_count = std::numeric_limits<uint64_t>::max();
-  uint64_t end_count = std::numeric_limits<uint64_t>::min();
+  uint64_t start_count = 0;
+  absl::optional<uint64_t> end_count;
   if (delete_from_column.has_time_range()) {
     auto const start = std::chrono::microseconds(
         delete_from_column.time_range().start_timestamp_micros());
@@ -1020,74 +1029,49 @@ Status PersistentRowTransaction::DeleteFromColumn(
     }
 
     start_count = start.count();
-    if (delete_from_column.time_range().end_timestamp_micros() == 0) {
-      end_count = std::numeric_limits<uint64_t>::max();
-    } else {
+    if (delete_from_column.time_range().end_timestamp_micros() != 0) {
       end_count = end.count();
     }
   }
 
-  // The idea here is to iterate over each row, and for each row
-  // lock the specified col+timestamp range
-
-  std::vector<std::string> starts;
-  std::vector<std::string> ends;
-
-  // TODO(gustaw): this walks every row of the column family and deletes the
-  // column in all of them, not only in row_key_.
-  // 1. Acquire locks
+  // TODO(gustaw): Move locking out of the mutations.
   auto const& column_family = maybe_column_family.value();
-  auto cf_it = std::unique_ptr<rocksdb::Iterator>(
-      txn_->GetIterator(rocksdb::ReadOptions(), column_family->GetRaw()));
-  cf_it->SeekToFirst();
-  while (cf_it->Valid()) {
-    auto maybe_decoded = KeyCoder::Decode(
-        std::string_view(cf_it->key().data(), cf_it->key().size()));
-    if (!maybe_decoded) {
-      return InternalError(
-          "Failed to delete from column: " + maybe_decoded.status().message(),
-          GCP_ERROR_INFO());
-    }
-    auto const& decoded = maybe_decoded.value();
+  std::string const column_prefix = KeyCoder::EscapedRowColWithSeparator(
+      row_key_, delete_from_column.column_qualifier());
+  rocksdb::Status status = txn_->GetRangeLock(
+      column_family->GetRaw(), rocksdb::Endpoint(column_prefix, false),
+      rocksdb::Endpoint(column_prefix, true));
+  if (!status.ok()) {
+    return internal_error(status.ToString());
+  }
 
-    // Remember that we keep timestamps reversed; that's why start_key
-    // contains the end_count.
-    auto start_key = KeyCoder::Encode(
-        decoded.row, delete_from_column.column_qualifier(), end_count);
-    auto end_key = KeyCoder::Encode(
-        decoded.row, delete_from_column.column_qualifier(), start_count);
-    rocksdb::Endpoint start(start_key, false);
-    rocksdb::Endpoint end(end_key, false);
-    rocksdb::Status status =
-        txn_->GetRangeLock(column_family->GetRaw(), start, end);
+  std::vector<std::string> keys_to_delete;
+  {
+    auto cf_it = std::unique_ptr<rocksdb::Iterator>(
+        txn_->GetIterator(rocksdb::ReadOptions(), column_family->GetRaw()));
+    // Keys are sorted newest first.
+    cf_it->Seek(end_count ? KeyCoder::Encode(
+                                row_key_, delete_from_column.column_qualifier(),
+                                *end_count - 1)
+                          : column_prefix);
+    std::string const stop_key = KeyCoder::Encode(
+        row_key_, delete_from_column.column_qualifier(), start_count);
+    for (; cf_it->Valid() && cf_it->key().starts_with(column_prefix) &&
+           cf_it->key().compare(stop_key) <= 0;
+         cf_it->Next()) {
+      keys_to_delete.push_back(cf_it->key().ToString());
+    }
+    if (!cf_it->status().ok()) {
+      return internal_error(cf_it->status().ToString());
+    }
+  }
+  for (auto const& key : keys_to_delete) {
+    status = txn_->Delete(column_family->GetRaw(), key);
     if (!status.ok()) {
-      return InternalError("Failed to delete from column: " + status.ToString(),
-                           GCP_ERROR_INFO());
+      return internal_error(status.ToString());
     }
-
-    starts.push_back(start_key);
-    ends.push_back(end_key);
-
-    cf_it->Seek(KeyCoder::NextRow(decoded.row));
   }
 
-  // 2. Now that things to delete are locked, we can delete them
-  for (size_t i = 0; i < starts.size(); ++i) {
-    cf_it->Seek(starts[i]);
-    while (cf_it->Valid()) {
-      if (cf_it->key().ToString() > ends[i]) {
-        break;
-      }
-      auto status = txn_->Delete(column_family->GetRaw(), cf_it->key());
-      if (!status.ok()) {
-        return InternalError(
-            "Failed to delete from column: " + status.ToString(),
-            GCP_ERROR_INFO());
-      }
-      cf_it->Next();
-    }
-    cf_it->Refresh();
-  }
   return Status();
 }
 
