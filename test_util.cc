@@ -41,6 +41,10 @@ std::string TestDataDir() {
 
 StatusOr<std::shared_ptr<Table>> CreateTable(
     ::google::bigtable::admin::v2::Table schema, bool should_persist) {
+  auto status = PrepareTableSchema(schema);
+  if (!status.ok()) {
+    return status;
+  }
   BackendOptions options;
   if (should_persist) {
     options.data_dir = TestDataDir();
@@ -114,6 +118,8 @@ Status SetCells(
   return schema;
 }
 
+namespace {
+
 Status HasInMemoryCell(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key,
@@ -166,6 +172,33 @@ Status HasInMemoryCell(
   return Status();
 }
 
+Status HasInMemoryRow(
+    std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
+    std::string const& column_family, std::string const& row_key) {
+  auto* utilities =
+      static_cast<InMemoryTableOperations*>(table->GetUtilities());
+  auto column_family_it = utilities->find(column_family);
+  if (column_family_it == utilities->end()) {
+    return NotFoundError(
+        "column family not found in table",
+        GCP_ERROR_INFO().WithMetadata("column family", column_family));
+  }
+
+  auto const& cf =
+      std::static_pointer_cast<InMemoryColumnFamily>(column_family_it->second);
+  auto column_family_row_it = cf->find(row_key);
+  if (column_family_row_it == cf->end()) {
+    return NotFoundError("row key not found in column family",
+                         GCP_ERROR_INFO()
+                             .WithMetadata("row key", row_key)
+                             .WithMetadata("column family", column_family));
+  }
+
+  return Status();
+}
+
+}  // namespace
+
 Status HasPersistentCell(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key,
@@ -202,31 +235,6 @@ Status HasPersistentCell(
                          GCP_ERROR_INFO()
                              .WithMetadata("expected", value)
                              .WithMetadata("found", iter->value().ToString()));
-  }
-
-  return Status();
-}
-
-Status HasInMemoryRow(
-    std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-    std::string const& column_family, std::string const& row_key) {
-  auto* utilities =
-      static_cast<InMemoryTableOperations*>(table->GetUtilities());
-  auto column_family_it = utilities->find(column_family);
-  if (column_family_it == utilities->end()) {
-    return NotFoundError(
-        "column family not found in table",
-        GCP_ERROR_INFO().WithMetadata("column family", column_family));
-  }
-
-  auto const& cf =
-      std::static_pointer_cast<InMemoryColumnFamily>(column_family_it->second);
-  auto column_family_row_it = cf->find(row_key);
-  if (column_family_row_it == cf->end()) {
-    return NotFoundError("row key not found in column family",
-                         GCP_ERROR_INFO()
-                             .WithMetadata("row key", row_key)
-                             .WithMetadata("column family", column_family));
   }
 
   return Status();

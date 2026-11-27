@@ -122,6 +122,12 @@ Status ValidateColumnFamilyId(std::string const& column_family_id) {
 }
 
 Status ValidateSchema(google::bigtable::admin::v2::Table const& schema) {
+  if (schema.granularity() != google::bigtable::admin::v2::Table::MILLIS) {
+    return InvalidArgumentError(
+        "Invalid timestamp granularity.",
+        GCP_ERROR_INFO().WithMetadata("granularity",
+                                      std::to_string(schema.granularity())));
+  }
   if (static_cast<std::size_t>(schema.column_families_size()) >
       kMaxColumnFamiliesPerTable) {
     return google::cloud::internal::ResourceExhaustedError(

@@ -70,16 +70,6 @@ Status HasPersistentCell(
     std::string const& column_qualifier, int64_t timestamp_micros,
     std::string const& value);
 
-Status HasInMemoryCell(
-    std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-    std::string const& column_family, std::string const& row_key,
-    std::string const& column_qualifier, int64_t timestamp_micros,
-    std::string const& value);
-
-Status HasInMemoryRow(
-    std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-    std::string const& column_family, std::string const& row_key);
-
 Status HasPersistentRow(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key);
@@ -87,13 +77,13 @@ Status HasPersistentRow(
 /// Whether `table` is stored by the persistent backend.
 bool IsPersistent(Table& table);
 
-/// HasInMemoryCell() or HasPersistentCell(), depending on the table's backend.
+/// HasPersistentCell() on a persistent table, otherwise the in-memory check.
 Status HasCell(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
                std::string const& column_family, std::string const& row_key,
                std::string const& column_qualifier, int64_t timestamp_micros,
                std::string const& value);
 
-/// HasInMemoryRow() or HasPersistentRow(), depending on the table's backend.
+/// HasPersistentRow() on a persistent table, otherwise the in-memory check.
 Status HasRow(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
               std::string const& column_family, std::string const& row_key);
 

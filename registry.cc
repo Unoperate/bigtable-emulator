@@ -121,11 +121,6 @@ StatusOr<std::shared_ptr<Registry>> Registry::Create(
 
   std::shared_ptr<Registry> registry(new Registry(std::move(backend)));
   for (auto& restored : *maybe_restored) {
-    if (restored.schema.granularity() != btadmin::Table::MILLIS) {
-      std::cerr << "Registry::Create: skipping table " << restored.name
-                << ": unsupported timestamp granularity\n";
-      continue;
-    }
     auto name = restored.name;
     registry->table_by_name_.emplace(
         std::move(name),

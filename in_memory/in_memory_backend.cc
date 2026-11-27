@@ -177,8 +177,7 @@ InMemoryTableOperations::ModifyColumnFamilies(
 }
 
 Status InMemoryRowTransaction::AddToCell(
-    ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
-    absl::optional<std::chrono::microseconds> timestamp_override) {
+    ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell) {
   auto status = utilities_.FindColumnFamily(add_to_cell);
   if (!status.ok()) {
     return status.status();
@@ -197,8 +196,8 @@ Status InMemoryRowTransaction::AddToCell(
 
   auto value = google::cloud::internal::EncodeBigEndian(int64_input);
 
-  auto const timestamp = timestamp_override.value_or(std::chrono::microseconds(
-      add_to_cell.timestamp().raw_timestamp_micros()));
+  auto const timestamp =
+      std::chrono::microseconds(add_to_cell.timestamp().raw_timestamp_micros());
 
   auto column_qualifier = add_to_cell.column_qualifier().raw_value();
   auto maybe_old_value =
@@ -327,7 +326,7 @@ Status InMemoryRowTransaction::DeleteFromFamily(
 
 // timestamp_override, if provided, will be used instead of
 // set_cell.timestamp. The override is used to set the timestamp to
-// the server time in case a timestamp <= 0 is provided.
+// the server time in case a timestamp of -1 is provided.
 Status InMemoryRowTransaction::SetCell(
     ::google::bigtable::v2::Mutation_SetCell const& set_cell,
     absl::optional<std::chrono::microseconds> timestamp_override) {
@@ -375,7 +374,8 @@ StatusOr<bool> InMemoryRowTransaction::RowMatches(
 
 StatusOr<::google::bigtable::v2::ReadModifyWriteRowResponse>
 InMemoryRowTransaction::ReadModifyWriteRow(
-    google::bigtable::v2::ReadModifyWriteRowRequest const& request) {
+    google::bigtable::v2::ReadModifyWriteRowRequest const& request,
+    std::chrono::microseconds system_time) {
   if (row_key_.empty()) {
     return InvalidArgumentError(
         "row key not set",
@@ -397,14 +397,15 @@ InMemoryRowTransaction::ReadModifyWriteRow(
 
     if (rule.has_append_value()) {
       auto result = column_family->ReadModifyWrite(
-          row_key_, rule.column_qualifier(), rule.append_value());
+          row_key_, rule.column_qualifier(), rule.append_value(), system_time);
 
       ProcessReadModifyWriteResult(column_family, row_key_, undo_, rule, result,
                                    tmp_families);
 
     } else if (rule.has_increment_amount()) {
-      auto maybe_result = column_family->ReadModifyWrite(
-          row_key_, rule.column_qualifier(), rule.increment_amount());
+      auto maybe_result =
+          column_family->ReadModifyWrite(row_key_, rule.column_qualifier(),
+                                         rule.increment_amount(), system_time);
       if (!maybe_result) {
         return maybe_result.status();
       }

@@ -219,8 +219,7 @@ class PersistentRowTransaction : public RowTransaction {
 
   Status Commit() override;
   Status AddToCell(
-      ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
-      absl::optional<std::chrono::microseconds> timestamp_override) override;
+      ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell) override;
   Status SetCell(
       ::google::bigtable::v2::Mutation_SetCell const& set_cell,
       absl::optional<std::chrono::microseconds> timestamp_override) override;
@@ -236,7 +235,8 @@ class PersistentRowTransaction : public RowTransaction {
 
   StatusOr<::google::bigtable::v2::ReadModifyWriteRowResponse>
   ReadModifyWriteRow(
-      google::bigtable::v2::ReadModifyWriteRowRequest const& request) override;
+      google::bigtable::v2::ReadModifyWriteRowRequest const& request,
+      std::chrono::microseconds system_time) override;
 
   /// Reads the latest committed state through a snapshot; does not see this
   /// transaction's own writes yet.

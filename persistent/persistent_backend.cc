@@ -911,8 +911,7 @@ StatusOr<bool> PersistentRowTransaction::RowMatches(
 }
 
 Status PersistentRowTransaction::AddToCell(
-    ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
-    absl::optional<std::chrono::microseconds> timestamp_override) {
+    ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell) {
   auto find_status = utilities_.FindColumnFamily(add_to_cell);
   if (!find_status.ok()) {
     return find_status.status();
@@ -931,8 +930,8 @@ Status PersistentRowTransaction::AddToCell(
 
   auto value = google::cloud::internal::EncodeBigEndian(int64_input);
 
-  auto const timestamp = timestamp_override.value_or(std::chrono::microseconds(
-      add_to_cell.timestamp().raw_timestamp_micros()));
+  auto const timestamp =
+      std::chrono::microseconds(add_to_cell.timestamp().raw_timestamp_micros());
 
   rocksdb::ColumnFamilyHandle* raw_cf = cf->GetRaw();
 
@@ -1202,7 +1201,8 @@ Status PersistentRowTransaction::DeleteFromFamily(
 
 StatusOr<::google::bigtable::v2::ReadModifyWriteRowResponse>
 PersistentRowTransaction::ReadModifyWriteRow(
-    google::bigtable::v2::ReadModifyWriteRowRequest const& request) {
+    google::bigtable::v2::ReadModifyWriteRowRequest const& request,
+    std::chrono::microseconds system_time) {
   if (row_key_.empty()) {
     return InvalidArgumentError(
         "row key not set",
@@ -1248,7 +1248,6 @@ PersistentRowTransaction::ReadModifyWriteRow(
     cf_it->Seek(column_prefix);
 
     // 3. Main logic
-    auto const system_time = NowTruncatedToMillis();
     auto const system_micros = static_cast<uint64_t>(system_time.count());
     if (!cf_it->Valid()) {
       std::string value;

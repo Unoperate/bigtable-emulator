@@ -163,12 +163,11 @@ class InMemoryRowTransaction : public RowTransaction {
   }
 
   Status AddToCell(
-      ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
-      absl::optional<std::chrono::microseconds> timestamp_override) override;
+      ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell) override;
 
   // timestamp_override, if provided, will be used instead of
   // set_cell.timestamp. The override is used to set the timestamp to
-  // the server time in case a timestamp <= 0 is provided.
+  // the server time in case a timestamp of -1 is provided.
   Status SetCell(
       ::google::bigtable::v2::Mutation_SetCell const& set_cell,
       absl::optional<std::chrono::microseconds> timestamp_override) override;
@@ -184,7 +183,8 @@ class InMemoryRowTransaction : public RowTransaction {
 
   StatusOr<::google::bigtable::v2::ReadModifyWriteRowResponse>
   ReadModifyWriteRow(
-      google::bigtable::v2::ReadModifyWriteRowRequest const& request) override;
+      google::bigtable::v2::ReadModifyWriteRowRequest const& request,
+      std::chrono::microseconds system_time) override;
 
   /// Writes are applied in place, so this sees the transaction's own writes.
   StatusOr<bool> RowMatches(

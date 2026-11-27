@@ -55,7 +55,9 @@ FamiliesToReadModifyWriteResponse(
     std::map<std::string, InMemoryColumnFamily> const& families);
 
 /// One row operation, rolled back if destroyed without Commit(). Lives only
-/// while the Table holds its data lock.
+/// while the Table holds its data lock. Mutation timestamps must already be
+/// validated by the caller: non-negative and millisecond-aligned, except a
+/// SetCell timestamp of -1 that comes with `timestamp_override`.
 class RowTransaction {
  public:
   explicit RowTransaction(std::string const& row_key) : row_key_(row_key) {}
@@ -63,13 +65,12 @@ class RowTransaction {
 
   // timestamp_override, if provided, will be used instead of
   // set_cell.timestamp. The override is used to set the timestamp to
-  // the server time in case a timestamp <= 0 is provided.
+  // the server time in case a timestamp of -1 is provided.
   virtual Status SetCell(
       ::google::bigtable::v2::Mutation_SetCell const& set_cell,
       absl::optional<std::chrono::microseconds> timestamp_override) = 0;
   virtual Status AddToCell(
-      ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
-      absl::optional<std::chrono::microseconds> timestamp_override) = 0;
+      ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell) = 0;
   /// Returns UNIMPLEMENTED for now.
   virtual Status MergeToCell(
       ::google::bigtable::v2::Mutation_MergeToCell const& merge_to_cell) = 0;
@@ -83,7 +84,8 @@ class RowTransaction {
 
   virtual StatusOr<::google::bigtable::v2::ReadModifyWriteRowResponse>
   ReadModifyWriteRow(
-      google::bigtable::v2::ReadModifyWriteRowRequest const& request) = 0;
+      google::bigtable::v2::ReadModifyWriteRowRequest const& request,
+      std::chrono::microseconds system_time) = 0;
 
   /// Whether `filter` leaves any cell of this row.
   virtual StatusOr<bool> RowMatches(
@@ -202,7 +204,8 @@ class TableOperationsBase : public TableOperations {
 /// `[_a-zA-Z0-9][-_.a-zA-Z0-9]*`.
 Status ValidateColumnFamilyId(std::string const& column_family_id);
 
-/// Checks the family limit and every family's ID and value type.
+/// Checks the granularity, the family limit and every family's ID and value
+/// type.
 Status ValidateSchema(google::bigtable::admin::v2::Table const& schema);
 
 /// Validates `request` against `schema` and returns the new schema.

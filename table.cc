@@ -36,6 +36,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <utility>
@@ -179,11 +180,6 @@ Status PrepareTableSchema(btadmin::Table& schema) {
   if (schema.granularity() ==
       btadmin::Table::TIMESTAMP_GRANULARITY_UNSPECIFIED) {
     schema.set_granularity(btadmin::Table::MILLIS);
-  }
-  if (schema.granularity() != btadmin::Table::MILLIS) {
-    return InvalidArgumentError(
-        "Unsupported timestamp granularity.",
-        GCP_ERROR_INFO().WithMetadata("schema", schema.DebugString()));
   }
   if (schema.cluster_states_size() > 0) {
     return InvalidArgumentError(
@@ -356,6 +352,37 @@ Status Table::MutateRows(
 
 namespace {
 
+// Every table accepted by ValidateSchema() has millisecond granularity.
+std::chrono::microseconds NowTruncatedToMillis() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::system_clock::now().time_since_epoch());
+}
+
+Status ValidateTimestamp(std::int64_t micros,
+                         google::bigtable::v2::Mutation const& mutation) {
+  if (micros < 0) {
+    return InvalidArgumentError(
+        "Timestamp micros cannot be negative.",
+        GCP_ERROR_INFO().WithMetadata("mutation", mutation.DebugString()));
+  }
+  std::chrono::microseconds const timestamp(micros);
+  if (std::chrono::duration_cast<std::chrono::milliseconds>(timestamp) !=
+      timestamp) {
+    return InvalidArgumentError(
+        "Timestamp micros must have millisecond granularity.",
+        GCP_ERROR_INFO().WithMetadata("mutation", mutation.DebugString()));
+  }
+  return Status();
+}
+
+Status ValidateSetCellTimestamp(
+    std::int64_t micros, google::bigtable::v2::Mutation const& mutation) {
+  if (micros == -1) {
+    return Status();
+  }
+  return ValidateTimestamp(micros, mutation);
+}
+
 /// Applies `mutations` to `row_transaction` in order and stops at the first
 /// failure. Does not commit.
 Status ApplyMutations(
@@ -369,18 +396,10 @@ Status ApplyMutations(
       absl::optional<std::chrono::microseconds> timestamp_override =
           absl::nullopt;
 
-      if (set_cell.timestamp_micros() < -1) {
-        return InvalidArgumentError(
-            "Timestamp micros cannot be < -1.",
-            GCP_ERROR_INFO().WithMetadata("mutation", mutation.DebugString()));
-      }
-
-      if (set_cell.timestamp_micros() != -1 &&
-          set_cell.timestamp_micros() % 1000 != 0) {
-        return InvalidArgumentError(
-            "Timestamp micros must be a multiple of 1000 (millisecond "
-            "granularity).",
-            GCP_ERROR_INFO().WithMetadata("mutation", mutation.DebugString()));
+      auto validation =
+          ValidateSetCellTimestamp(set_cell.timestamp_micros(), mutation);
+      if (!validation.ok()) {
+        return validation;
       }
 
       if (set_cell.timestamp_micros() == -1) {
@@ -393,32 +412,19 @@ Status ApplyMutations(
     } else if (mutation.has_add_to_cell()) {
       auto const& add_to_cell = mutation.add_to_cell();
 
-      absl::optional<std::chrono::microseconds> timestamp_override =
-          absl::nullopt;
-
-      std::chrono::microseconds timestamp = std::chrono::microseconds::zero();
-
-      if (add_to_cell.has_timestamp() &&
-          add_to_cell.timestamp().has_raw_timestamp_micros()) {
-        if (add_to_cell.timestamp().raw_timestamp_micros() > 0 &&
-            add_to_cell.timestamp().raw_timestamp_micros() % 1000 != 0) {
-          return InvalidArgumentError(
-              "Timestamp micros must be a multiple of 1000 (millisecond "
-              "granularity).",
-              GCP_ERROR_INFO().WithMetadata("mutation",
-                                            mutation.DebugString()));
-        }
-        timestamp = std::chrono::microseconds(
-            add_to_cell.timestamp().raw_timestamp_micros());
+      if (!add_to_cell.timestamp().has_raw_timestamp_micros()) {
+        return InvalidArgumentError(
+            "AddToCell timestamp must be a raw_timestamp_micros.",
+            GCP_ERROR_INFO().WithMetadata("mutation", mutation.DebugString()));
       }
 
-      // If no valid timestamp is provided, override with the system time.
-      if (timestamp <= std::chrono::microseconds::zero()) {
-        timestamp = NowTruncatedToMillis();
-        timestamp_override.emplace(std::move(timestamp));
+      auto validation = ValidateTimestamp(
+          add_to_cell.timestamp().raw_timestamp_micros(), mutation);
+      if (!validation.ok()) {
+        return validation;
       }
 
-      auto status = row_transaction.AddToCell(add_to_cell, timestamp_override);
+      auto status = row_transaction.AddToCell(add_to_cell);
       if (!status.ok()) {
         return status;
       }
@@ -429,12 +435,14 @@ Status ApplyMutations(
     } else if (mutation.has_delete_from_column()) {
       auto const& delete_from_column = mutation.delete_from_column();
       auto const& time_range = delete_from_column.time_range();
-      if (time_range.start_timestamp_micros() % 1000 != 0 ||
-          time_range.end_timestamp_micros() % 1000 != 0) {
-        return InvalidArgumentError(
-            "Timestamp micros must be a multiple of 1000 (millisecond "
-            "granularity).",
-            GCP_ERROR_INFO().WithMetadata("mutation", mutation.DebugString()));
+      for (auto micros : {
+               time_range.start_timestamp_micros(),
+               time_range.end_timestamp_micros(),
+           }) {
+        auto validation = ValidateTimestamp(micros, mutation);
+        if (!validation.ok()) {
+          return validation;
+        }
       }
       auto status = row_transaction.DeleteFromColumn(delete_from_column);
       if (!status.ok()) {
@@ -727,7 +735,8 @@ Table::ReadModifyWriteRow(
   }
   auto& row_transaction = *maybe_row_transaction;
 
-  auto maybe_response = row_transaction->ReadModifyWriteRow(request);
+  auto maybe_response =
+      row_transaction->ReadModifyWriteRow(request, NowTruncatedToMillis());
   if (!maybe_response) {
     return maybe_response.status();
   }

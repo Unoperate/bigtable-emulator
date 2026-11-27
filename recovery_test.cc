@@ -671,6 +671,25 @@ TEST(PersistentBackendRestoreTest, RestoreFailsOnInvalidSchema) {
   EXPECT_THAT(RestoreTables(), StatusIs(StatusCode::kDataLoss));
 }
 
+TEST(PersistentBackendRestoreTest, RestoreFailsOnInvalidGranularity) {
+  std::vector<std::string> families = {"f"};
+  auto table = CreateTable(kRestoredTableName, families, true);
+  ASSERT_STATUS_OK(table);
+  ASSERT_STATUS_OK((*table)->Close());
+  auto const db_path = TestDataDir() + "/tables/000001";
+  ASSERT_NO_FATAL_FAILURE(WithDatabase(db_path, [](rocksdb::DB& db) {
+    auto metadata = ReadMetadata(db);
+    metadata.mutable_schema()->set_granularity(
+        static_cast<google::bigtable::admin::v2::Table::TimestampGranularity>(
+            2));
+    ASSERT_TRUE(db.Put(rocksdb::WriteOptions(), kTableMetadataKey,
+                       metadata.SerializeAsString())
+                    .ok());
+  }));
+
+  EXPECT_THAT(RestoreTables(), StatusIs(StatusCode::kDataLoss));
+}
+
 TEST(PersistentBackendRestoreTest, RestoreDestroysDeletingTable) {
   ASSERT_NO_FATAL_FAILURE(CreateClosedTable(kRestoredTableName));
   auto const db_path = TestDataDir() + "/tables/000001";

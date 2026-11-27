@@ -52,9 +52,8 @@ int main(int argc, char* argv[]) {
       google::cloud::bigtable::emulator::CreateDefaultEmulatorServer(
           absl::GetFlag(FLAGS_host), absl::GetFlag(FLAGS_port), options);
   if (!maybe_server) {
-    std::cerr << "CreateDefaultEmulatorServer() failed. See logs for "
-                 "possible reason"
-              << std::endl;
+    std::cerr << "CreateDefaultEmulatorServer() failed: "
+              << maybe_server.status() << std::endl;
     return 1;
   }
 

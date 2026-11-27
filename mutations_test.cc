@@ -391,11 +391,16 @@ class TransactionRollback : public MutationsTest {};
 
 class ReadModifyWrite : public MutationsTest {};
 
+class MutationTimestampGranularity : public MutationsTest {};
+
 INSTANTIATE_TEST_SUITE_P(Backends, TransactionRollback, ::testing::Bool(),
                          BackendName);
 
 INSTANTIATE_TEST_SUITE_P(Backends, ReadModifyWrite, ::testing::Bool(),
                          BackendName);
+
+INSTANTIATE_TEST_SUITE_P(Backends, MutationTimestampGranularity,
+                         ::testing::Bool(), BackendName);
 
 TEST_P(TransactionRollback, ZeroOrNegativeTimestampHandling) {
   ::google::bigtable::admin::v2::Table schema;
@@ -485,6 +490,7 @@ TEST_P(TransactionRollback, ZeroOrNegativeTimestampHandling) {
   ASSERT_NE(cell_it, col.end());
   ASSERT_EQ(cell_it->second, v[0].data);
   ASSERT_GE(cell_it->first, system_time_ms_before);
+  EXPECT_EQ(cell_it->first.count() % 1000, 0);
 }
 
 // Does the SetCell mutation work to set a cell to a specific value?
@@ -1053,7 +1059,9 @@ TEST_P(TransactionRollback, AddToCellTestSum) {
   auto const* const row_key = "0";
   auto const* const column_family_name = "column_family_1";
   auto const* const column_qualifier = "column_qualifier";
-  auto const timestamp_micros = 1000;
+  // AddToCell used to replace a zero timestamp with the server time; zero must
+  // now be stored as given.
+  auto const timestamp_micros = 0;
 
   auto maybe_table = CreateTable(
       CreateSchema(table_name,
@@ -1262,6 +1270,7 @@ TEST_P(ReadModifyWrite, Unsetcase) {
   ASSERT_GE(std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::microseconds(col.cells(0).timestamp_micros())),
             system_time_ms_before);
+  EXPECT_EQ(col.cells(0).timestamp_micros() % 1000, 0);
   ASSERT_EQ(col.cells(0).value(), ::google::cloud::internal::EncodeBigEndian(
                                       static_cast<std::int64_t>(1)));
 
@@ -1272,6 +1281,7 @@ TEST_P(ReadModifyWrite, Unsetcase) {
   ASSERT_GE(std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::microseconds(col.cells(0).timestamp_micros())),
             system_time_ms_before);
+  EXPECT_EQ(col.cells(0).timestamp_micros() % 1000, 0);
   ASSERT_EQ(col.cells(0).value(), "a string");
 
   auto maybe_cells = GetColumn(table, "column_family", "0", "column_1");
@@ -1629,7 +1639,20 @@ TEST_P(ReadModifyWrite, RollbackOlderTimestamp) {
       HasCell(table, "column_family", "0", "column_1", far_past_us, "old"));
 }
 
-TEST(MutationTimestampGranularity, NonMillisecondTimestampsRejected) {
+::google::bigtable::v2::MutateRowRequest AddToCellRequest(
+    std::string const& table_name, std::string const& row_key,
+    std::string const& family, std::string const& column_qualifier) {
+  ::google::bigtable::v2::MutateRowRequest request;
+  request.set_table_name(table_name);
+  request.set_row_key(row_key);
+  auto* add_to_cell = request.add_mutations()->mutable_add_to_cell();
+  add_to_cell->set_family_name(family);
+  add_to_cell->mutable_column_qualifier()->set_raw_value(column_qualifier);
+  add_to_cell->mutable_input()->set_int_value(100);
+  return request;
+}
+
+TEST_P(MutationTimestampGranularity, NonMillisecondTimestampsRejected) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
@@ -1645,7 +1668,7 @@ TEST(MutationTimestampGranularity, NonMillisecondTimestampsRejected) {
            {aggregate_family,
             MakeBEAggregateCFProto(
                 google::bigtable::admin::v2::Type::Aggregate::kSum)}}),
-      false);
+      GetParam());
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
 
@@ -1654,26 +1677,22 @@ TEST(MutationTimestampGranularity, NonMillisecondTimestampsRejected) {
   };
   EXPECT_THAT(SetCells(table, table_name, row_key, set_cell),
               StatusIs(StatusCode::kInvalidArgument));
-  EXPECT_FALSE(HasInMemoryRow(table, plain_family, row_key).ok());
+  EXPECT_FALSE(HasRow(table, plain_family, row_key).ok());
 
-  ::google::bigtable::v2::MutateRowRequest add_to_cell_request;
-  add_to_cell_request.set_table_name(table_name);
-  add_to_cell_request.set_row_key(row_key);
-  auto* add_to_cell =
-      add_to_cell_request.add_mutations()->mutable_add_to_cell();
-  add_to_cell->set_family_name(aggregate_family);
-  add_to_cell->mutable_column_qualifier()->set_raw_value(column_qualifier);
-  add_to_cell->mutable_timestamp()->set_raw_timestamp_micros(timestamp_micros);
-  add_to_cell->mutable_input()->set_int_value(100);
+  auto add_to_cell_request =
+      AddToCellRequest(table_name, row_key, aggregate_family, column_qualifier);
+  add_to_cell_request.mutable_mutations(0)
+      ->mutable_add_to_cell()
+      ->mutable_timestamp()
+      ->set_raw_timestamp_micros(timestamp_micros);
   EXPECT_THAT(table->MutateRow(add_to_cell_request, kNoDeadline),
               StatusIs(StatusCode::kInvalidArgument));
-  EXPECT_FALSE(HasInMemoryRow(table, aggregate_family, row_key).ok());
+  EXPECT_FALSE(HasRow(table, aggregate_family, row_key).ok());
 }
 
-TEST(MutationTimestampGranularity, AddToCellMinusOneAccepted) {
+TEST_P(MutationTimestampGranularity, AddToCellInvalidTimestampsRejected) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
-  auto const* const row_key = "0";
   auto const* const aggregate_family = "aggregate";
   auto const* const column_qualifier = "column_qualifier";
 
@@ -1682,24 +1701,39 @@ TEST(MutationTimestampGranularity, AddToCellMinusOneAccepted) {
                    {{aggregate_family,
                      MakeBEAggregateCFProto(
                          google::bigtable::admin::v2::Type::Aggregate::kSum)}}),
-      false);
+      GetParam());
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
 
-  ::google::bigtable::v2::MutateRowRequest request;
-  request.set_table_name(table_name);
-  request.set_row_key(row_key);
-  auto* add_to_cell = request.add_mutations()->mutable_add_to_cell();
-  add_to_cell->set_family_name(aggregate_family);
-  add_to_cell->mutable_column_qualifier()->set_raw_value(column_qualifier);
-  add_to_cell->mutable_timestamp()->set_raw_timestamp_micros(-1);
-  add_to_cell->mutable_input()->set_int_value(100);
-  EXPECT_STATUS_OK(table->MutateRow(request, kNoDeadline));
-  EXPECT_STATUS_OK(HasInMemoryRow(table, aggregate_family, row_key));
+  auto raw_micros = [](std::int64_t micros) {
+    google::bigtable::v2::Value value;
+    value.set_raw_timestamp_micros(micros);
+    return value;
+  };
+  google::bigtable::v2::Value int_value;
+  int_value.set_int_value(1000);
+
+  std::vector<google::bigtable::v2::Value> timestamps = {
+      raw_micros(-1),
+      raw_micros(-1000),
+      int_value,
+      google::bigtable::v2::Value(),
+  };
+
+  for (std::size_t i = 0; i < timestamps.size(); ++i) {
+    auto const row_key = std::to_string(i);
+    auto request = AddToCellRequest(table_name, row_key, aggregate_family,
+                                    column_qualifier);
+    *request.mutable_mutations(0)->mutable_add_to_cell()->mutable_timestamp() =
+        timestamps[i];
+    EXPECT_THAT(table->MutateRow(request, kNoDeadline),
+                StatusIs(StatusCode::kInvalidArgument));
+    EXPECT_FALSE(HasRow(table, aggregate_family, row_key).ok());
+  }
 }
 
-TEST(MutationTimestampGranularity,
-     DeleteFromColumnNonMillisecondRangeRejected) {
+TEST_P(MutationTimestampGranularity,
+       DeleteFromColumnNonMillisecondRangeRejected) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
@@ -1708,7 +1742,7 @@ TEST(MutationTimestampGranularity,
   auto const* const data = "test";
 
   std::vector<std::string> column_families = {column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, false);
+  auto maybe_table = CreateTable(table_name, column_families, GetParam());
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
 
@@ -1721,11 +1755,60 @@ TEST(MutationTimestampGranularity,
       {column_family_name, column_qualifier, NewTimestampRange(1000, 1200)}};
   EXPECT_THAT(DeleteFromColumns(table, table_name, row_key, dv),
               StatusIs(StatusCode::kInvalidArgument));
-  EXPECT_STATUS_OK(HasInMemoryCell(table, column_family_name, row_key,
-                                   column_qualifier, 1000, data));
+  EXPECT_STATUS_OK(HasCell(table, column_family_name, row_key, column_qualifier,
+                           1000, data));
 }
 
-TEST(MutationTimestampGranularity, UnsupportedGranularityRejected) {
+TEST_P(MutationTimestampGranularity, DeleteFromColumnNegativeRangeRejected) {
+  auto const* const table_name =
+      "mutation_projects/test/instances/test/tables/test";
+  auto const* const row_key = "0";
+  auto const* const column_family_name = "test";
+  auto const* const column_qualifier = "test";
+  auto const* const data = "test";
+
+  std::vector<std::string> column_families = {column_family_name};
+  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  ASSERT_STATUS_OK(maybe_table);
+  auto table = maybe_table.value();
+
+  std::vector<SetCellParams> v = {
+      {column_family_name, column_qualifier, 1000, data},
+  };
+  ASSERT_STATUS_OK(SetCells(table, table_name, row_key, v));
+
+  std::vector<DeleteFromColumnParams> dv = {
+      {column_family_name, column_qualifier, NewTimestampRange(-1000, 2000)}};
+  EXPECT_THAT(DeleteFromColumns(table, table_name, row_key, dv),
+              StatusIs(StatusCode::kInvalidArgument));
+  EXPECT_STATUS_OK(HasCell(table, column_family_name, row_key, column_qualifier,
+                           1000, data));
+}
+
+TEST_P(MutationTimestampGranularity,
+       InvalidTimestampRollsBackEarlierMutations) {
+  auto const* const table_name =
+      "mutation_projects/test/instances/test/tables/test";
+  auto const* const row_key = "0";
+  auto const* const column_family_name = "test";
+  auto const* const column_qualifier = "test";
+  auto const* const data = "test";
+
+  std::vector<std::string> column_families = {column_family_name};
+  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  ASSERT_STATUS_OK(maybe_table);
+  auto table = maybe_table.value();
+
+  std::vector<SetCellParams> v = {
+      {column_family_name, column_qualifier, 1000, data},
+      {column_family_name, column_qualifier, 1234, data},
+  };
+  EXPECT_THAT(SetCells(table, table_name, row_key, v),
+              StatusIs(StatusCode::kInvalidArgument));
+  EXPECT_FALSE(HasRow(table, column_family_name, row_key).ok());
+}
+
+TEST(PrepareTableSchema, InvalidGranularityRejected) {
   auto schema =
       CreateSchema("mutation_projects/test/instances/test/tables/test",
                    {{"plain", ::google::bigtable::admin::v2::ColumnFamily()}});
