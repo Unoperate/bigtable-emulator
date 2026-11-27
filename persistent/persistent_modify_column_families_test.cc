@@ -12,12 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "google/cloud/internal/big_endian.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "table.h"
 #include "test_util.h"
 #include <google/bigtable/admin/v2/table.pb.h>
+#include <google/bigtable/v2/bigtable.pb.h>
 #include <google/protobuf/field_mask.pb.h>
 #include <gtest/gtest.h>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -70,6 +73,41 @@ TEST_F(PersistentModifyColumnFamiliesTest,
   auto reopened = maybe_reopened.value();
   EXPECT_STATUS_OK(
       HasPersistentCell(reopened, "default", "row", "c", 1000, "v"));
+}
+
+TEST_F(PersistentModifyColumnFamiliesTest, AggregateFamilyKeepsSumAfterReopen) {
+  google::bigtable::admin::v2::ColumnFamily sum_family;
+  auto* aggregate = sum_family.mutable_value_type()->mutable_aggregate_type();
+  aggregate->mutable_sum();
+  aggregate->mutable_input_type()
+      ->mutable_int64_type()
+      ->mutable_encoding()
+      ->mutable_big_endian_bytes();
+  auto maybe_table =
+      CreateTable(CreateSchema(kTableName, {{"sum", sum_family}}), true);
+  ASSERT_STATUS_OK(maybe_table);
+  auto table = maybe_table.value();
+
+  google::bigtable::v2::MutateRowRequest request;
+  request.set_table_name(kTableName);
+  request.set_row_key("row");
+  auto* add_to_cell = request.add_mutations()->mutable_add_to_cell();
+  add_to_cell->set_family_name("sum");
+  add_to_cell->mutable_column_qualifier()->set_raw_value("c");
+  add_to_cell->mutable_timestamp()->set_raw_timestamp_micros(1000);
+  add_to_cell->mutable_input()->set_int_value(100);
+
+  ASSERT_STATUS_OK(table->MutateRow(request, kNoDeadline));
+  ASSERT_STATUS_OK(table->Close());
+  table.reset();
+
+  auto maybe_reopened = LoadTable(kTableName);
+  ASSERT_STATUS_OK(maybe_reopened);
+  auto reopened = maybe_reopened.value();
+  ASSERT_STATUS_OK(reopened->MutateRow(request, kNoDeadline));
+  EXPECT_STATUS_OK(HasPersistentCell(
+      reopened, "sum", "row", "c", 1000,
+      google::cloud::internal::EncodeBigEndian<std::int64_t>(200)));
 }
 
 TEST_F(PersistentModifyColumnFamiliesTest,

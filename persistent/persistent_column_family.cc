@@ -15,7 +15,6 @@
 #include "persistent/persistent_column_family.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/status_or.h"
-#include "absl/strings/str_format.h"
 #include "cell_view.h"
 #include "column_family.h"
 #include "filter.h"
@@ -283,38 +282,6 @@ PersistentColumnFamily::ConstructAggregateColumnFamily(
   return cf;
 }
 
-google::cloud::Status PersistentColumnFamily::ConfigureFromValueType(
-    absl::optional<google::bigtable::admin::v2::Type> const& value_type) {
-  value_type_ = value_type;
-  update_cell_ = DefaultUpdateCell;
-
-  if (!value_type.has_value()) {
-    return google::cloud::Status();
-  }
-  if (!value_type->has_aggregate_type()) {
-    return google::cloud::Status();
-  }
-
-  auto const& aggregate = value_type->aggregate_type();
-  switch (aggregate.aggregator_case()) {
-    case google::bigtable::admin::v2::Type::Aggregate::kSum:
-      update_cell_ = SumUpdateCellBEInt64;
-      return google::cloud::Status();
-    case google::bigtable::admin::v2::Type::Aggregate::kMin:
-      update_cell_ = MinUpdateCellBEInt64;
-      return google::cloud::Status();
-    case google::bigtable::admin::v2::Type::Aggregate::kMax:
-      update_cell_ = MaxUpdateCellBEInt64;
-      return google::cloud::Status();
-    default:
-      return InvalidArgumentError(
-          "unsupported aggregation type",
-          GCP_ERROR_INFO().WithMetadata(
-              "aggregation_case",
-              absl::StrFormat("%d", aggregate.aggregator_case())));
-  }
-}
-
 StatusOr<std::shared_ptr<PersistentColumnFamily>>
 PersistentColumnFamily::OpenExisting(
     std::shared_ptr<rocksdb::TransactionDB> db,
@@ -324,9 +291,11 @@ PersistentColumnFamily::OpenExisting(
   cf->db_ = std::move(db);
   cf->handle_ = std::move(handle);
 
-  auto st = cf->ConfigureFromValueType(value_type);
-  if (!st.ok()) {
-    return st;
+  if (value_type.has_value()) {
+    auto st = cf->ChooseCellUpdateFunction(*value_type);
+    if (!st.ok()) {
+      return st;
+    }
   }
   return cf;
 }

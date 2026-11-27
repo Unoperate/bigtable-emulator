@@ -676,6 +676,9 @@ Status Table::DropRowRange(
   }
 
   if (request.has_delete_all_data_from_table()) {
+    if (!request.delete_all_data_from_table()) {
+      return Status();
+    }
     Status status = (*maybe_operations)->RemoveAllDataFromColumnFamilies();
     if (!status.ok()) {
       if (status.code() == StatusCode::kUnavailable) {

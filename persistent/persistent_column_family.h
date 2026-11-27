@@ -84,8 +84,6 @@ class PersistentColumnFamily : public ColumnFamily {
   // Owning  table
   std::shared_ptr<rocksdb::TransactionDB> db_;
   std::shared_ptr<rocksdb::ColumnFamilyHandle> handle_;
-  google::cloud::Status ConfigureFromValueType(
-      absl::optional<google::bigtable::admin::v2::Type> const& value_type);
 };
 
 class FilteredPersistentColumnFamilyStream : public FilteredColumnFamilyStream {
