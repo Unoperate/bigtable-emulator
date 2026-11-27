@@ -1198,6 +1198,16 @@ PersistentRowTransaction::ReadModifyWriteRow(
   // from the InMemoryRowTransaction.
   std::map<std::string, InMemoryColumnFamily> tmp_families;
 
+  auto internal_error =
+      [&](rocksdb::Status const& status,
+          google::bigtable::v2::ReadModifyWriteRule const& rule) {
+        return InternalError(
+            "Failed to read modify row: " + status.ToString(),
+            GCP_ERROR_INFO()
+                .WithMetadata("row key", request.row_key())
+                .WithMetadata("column qualifier", rule.column_qualifier()));
+      };
+
   for (auto const& rule : request.rules()) {
     auto maybe_column_family = utilities_.FindColumnFamily(rule);
     if (!maybe_column_family) {
@@ -1218,112 +1228,68 @@ PersistentRowTransaction::ReadModifyWriteRow(
     // TODO(gustaw): Move locking out of mutations.
     rocksdb::Endpoint start(column_prefix, false);
     rocksdb::Endpoint end(column_prefix, true);
-    rocksdb::Status status =
-        txn_->GetRangeLock(column_family->GetRaw(), start, end);
+    auto status = txn_->GetRangeLock(column_family->GetRaw(), start, end);
     if (!status.ok()) {
-      return InternalError(
-          "Failed to read modify row: " + status.ToString(),
-          GCP_ERROR_INFO().WithMetadata("row key prefix", column_prefix));
+      return internal_error(status, rule);
     }
 
+    auto result_timestamp = system_time;
+    std::string key =
+        KeyCoder::Encode(request.row_key(), rule.column_qualifier(),
+                         static_cast<uint64_t>(system_time.count()));
+    absl::optional<std::string> prev_value;
     // 2. Acquire iterator to the first value in range (if exists)
-    auto cf_it = std::unique_ptr<rocksdb::Iterator>(
-        txn_->GetIterator(rocksdb::ReadOptions(), column_family->GetRaw()));
-    cf_it->Seek(column_prefix);
-
-    // 3. Main logic
-    auto const system_micros = static_cast<uint64_t>(system_time.count());
-    if (!cf_it->Valid()) {
-      std::string value;
-      if (rule.has_append_value()) {
-        value = rule.append_value();
-      } else {
-        value =
-            google::cloud::internal::EncodeBigEndian(rule.increment_amount());
+    {
+      auto cf_it = std::unique_ptr<rocksdb::Iterator>(
+          txn_->GetIterator(rocksdb::ReadOptions(), column_family->GetRaw()));
+      cf_it->Seek(column_prefix);
+      if (!cf_it->status().ok()) {
+        return internal_error(cf_it->status(), rule);
       }
-      txn_->Put(column_family->GetRaw(),
-                KeyCoder::Encode(request.row_key(), rule.column_qualifier(),
-                                 system_micros),
-                value);
-
-      auto result_timestamp = system_time;
-      tmp_families[rule.family_name()].SetCell(
-          request.row_key(), rule.column_qualifier(), result_timestamp,
-          std::move(value));
-      continue;
-    }
-
-    auto maybe_decoded = KeyCoder::Decode(
-        std::string_view(cf_it->key().data(), cf_it->key().size()));
-    if (!maybe_decoded) {
-      return InvalidArgumentError(
-          "either append value or increment amount must be set",
-          GCP_ERROR_INFO().WithMetadata("rule", rule.DebugString()));
-    }
-    auto const& decoded_key = maybe_decoded.value();
-    // TODO(gustaw): for an increment rule, this writes append_value instead of
-    // the increment amount.
-    if (decoded_key.row != request.row_key() ||
-        decoded_key.col != rule.column_qualifier()) {
-      auto result_timestamp = system_time;
-      tmp_families[rule.family_name()].SetCell(
-          request.row_key(), rule.column_qualifier(), result_timestamp,
-          rule.append_value());
-      txn_->Put(column_family->GetRaw(),
-                KeyCoder::Encode(request.row_key(), rule.column_qualifier(),
-                                 system_micros),
-                rule.append_value());
-      continue;
-    }
-
-    std::string prev_value;
-    status = txn_->Get(rocksdb::ReadOptions(), column_family->GetRaw(),
-                       cf_it->key(), &prev_value);
-    if (!status.ok()) {
-      return InternalError(
-          "Failed to read modify row: " + status.ToString(),
-          GCP_ERROR_INFO().WithMetadata("row key prefix", column_prefix));
+      if (cf_it->Valid() && cf_it->key().starts_with(column_prefix)) {
+        auto maybe_decoded = KeyCoder::Decode(cf_it->key().ToStringView());
+        if (!maybe_decoded) {
+          return maybe_decoded.status();
+        }
+        prev_value = cf_it->value().ToString();
+        auto const prev_timestamp =
+            std::chrono::microseconds(maybe_decoded->timestamp);
+        if (prev_timestamp > system_time) {
+          result_timestamp = prev_timestamp;
+          key = cf_it->key().ToString();
+        }
+      }
     }
 
     std::string value;
     if (rule.has_append_value()) {
-      value = prev_value + rule.append_value();
-    } else {  // has increment value
-      auto maybe_prev_value_int =
-          google::cloud::internal::DecodeBigEndian<std::int64_t>(prev_value);
-      // TODO(gustaw): this returns OK when the existing value is not a 64-bit
-      // big-endian integer.
-      if (!maybe_prev_value_int) {
-        return maybe_column_family.status();
+      value = prev_value.value_or("") + rule.append_value();
+    } else {
+      std::int64_t prev_int = 0;
+      if (prev_value) {
+        auto maybe_prev_int =
+            google::cloud::internal::DecodeBigEndian<std::int64_t>(*prev_value);
+        if (!maybe_prev_int) {
+          return InvalidArgumentError(
+              "existing value is not a 64-bit big-endian integer",
+              GCP_ERROR_INFO()
+                  .WithMetadata("row key", request.row_key())
+                  .WithMetadata("column qualifier", rule.column_qualifier()));
+        }
+        prev_int = *maybe_prev_int;
       }
-      value = google::cloud::internal::EncodeBigEndian(
-          rule.increment_amount() + maybe_prev_value_int.value());
+      // This ugly casting is needed, because overflowing add of two signed
+      // values is UB. But, overflowing add of two unsigned values and then
+      // casting the result to a signed value is perfectly fine.
+      value =
+          google::cloud::internal::EncodeBigEndian(static_cast<std::int64_t>(
+              static_cast<std::uint64_t>(rule.increment_amount()) +
+              static_cast<std::uint64_t>(prev_int)));
     }
 
-    auto result_timestamp = system_time;
-    if (decoded_key.timestamp > system_micros) {
-      result_timestamp = std::chrono::microseconds(decoded_key.timestamp);
-      status = txn_->Delete(column_family->GetRaw(), cf_it->key());
-      if (!status.ok()) {
-        return InternalError(
-            "Failed to read modify row: " + status.ToString(),
-            GCP_ERROR_INFO().WithMetadata("row key prefix", column_prefix));
-      }
-      status = txn_->Put(column_family->GetRaw(), cf_it->key(), value);
-      if (!status.ok()) {
-        return InternalError(
-            "Failed to read modify row: " + status.ToString(),
-            GCP_ERROR_INFO().WithMetadata("row key prefix", column_prefix));
-      }
-    } else {
-      std::string new_key = KeyCoder::Encode(
-          request.row_key(), rule.column_qualifier(), system_micros);
-      status = txn_->Put(column_family->GetRaw(), new_key, value);
-      if (!status.ok()) {
-        return InternalError(
-            "Failed to read modify row: " + status.ToString(),
-            GCP_ERROR_INFO().WithMetadata("row key prefix", column_prefix));
-      }
+    status = txn_->Put(column_family->GetRaw(), key, value);
+    if (!status.ok()) {
+      return internal_error(status, rule);
     }
 
     tmp_families[rule.family_name()].SetCell(

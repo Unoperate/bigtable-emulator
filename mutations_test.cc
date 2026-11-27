@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -1878,6 +1879,219 @@ TEST_P(ReadModifyWrite, RollbackOlderTimestamp) {
   add_to_cell->mutable_column_qualifier()->set_raw_value(column_qualifier);
   add_to_cell->mutable_input()->set_int_value(100);
   return request;
+}
+
+TEST_P(ReadModifyWrite, IncrementNonInt64Fails) {
+  auto const* const table_name =
+      "mutation_projects/test/instances/test/tables/test";
+
+  std::vector<std::string> column_families = {"column_family"};
+  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  ASSERT_STATUS_OK(maybe_table);
+  auto& table = maybe_table.value();
+
+  for (std::string const& value :
+       {std::string(), std::string("abc"), std::string(9, '\x01')}) {
+    std::vector<SetCellParams> p = {{"column_family", "column_1", 1000, value}};
+    ASSERT_STATUS_OK(SetCells(table, table_name, "0", p));
+
+    google::bigtable::v2::ReadModifyWriteRowRequest request;
+    request.set_table_name(table_name);
+    request.set_row_key("0");
+    auto* rule = request.add_rules();
+    rule->set_family_name("column_family");
+    rule->set_column_qualifier("column_1");
+    rule->set_increment_amount(1);
+
+    auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
+    EXPECT_EQ(StatusCode::kInvalidArgument, maybe_response.status().code())
+        << "value size " << value.size();
+
+    auto maybe_column = GetColumn(table, "column_family", "0", "column_1");
+    ASSERT_STATUS_OK(maybe_column);
+    EXPECT_EQ(1, maybe_column->size());
+    EXPECT_STATUS_OK(
+        HasCell(table, "column_family", "0", "column_1", 1000, value));
+  }
+}
+
+TEST_P(ReadModifyWrite, IncrementOverflowWraps) {
+  auto const* const table_name =
+      "mutation_projects/test/instances/test/tables/test";
+
+  std::vector<std::string> column_families = {"column_family"};
+  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  ASSERT_STATUS_OK(maybe_table);
+  auto& table = maybe_table.value();
+
+  auto constexpr kMax = std::numeric_limits<std::int64_t>::max();
+  auto constexpr kMin = std::numeric_limits<std::int64_t>::min();
+  struct Case {
+    std::string row_key;
+    std::int64_t stored;
+    std::int64_t increment;
+    std::int64_t expected;
+  };
+  std::vector<Case> const cases = {{"max", kMax, 1, kMin},
+                                   {"min", kMin, -1, kMax}};
+  for (auto const& c : cases) {
+    std::vector<SetCellParams> p = {
+        {"column_family", "column_1", 1000,
+         google::cloud::internal::EncodeBigEndian(c.stored)}};
+    ASSERT_STATUS_OK(SetCells(table, table_name, c.row_key, p));
+
+    google::bigtable::v2::ReadModifyWriteRowRequest request;
+    request.set_table_name(table_name);
+    request.set_row_key(c.row_key);
+    auto* rule = request.add_rules();
+    rule->set_family_name("column_family");
+    rule->set_column_qualifier("column_1");
+    rule->set_increment_amount(c.increment);
+
+    auto const expected = google::cloud::internal::EncodeBigEndian(c.expected);
+
+    auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
+    ASSERT_STATUS_OK(maybe_response);
+    auto const& cells = maybe_response->row().families(0).columns(0).cells();
+    ASSERT_EQ(1, cells.size()) << c.row_key;
+    EXPECT_EQ(expected, cells.Get(0).value()) << c.row_key;
+
+    auto maybe_column =
+        GetColumn(table, "column_family", c.row_key, "column_1");
+    ASSERT_STATUS_OK(maybe_column);
+    ASSERT_EQ(2, maybe_column->size()) << c.row_key;
+    EXPECT_EQ(expected, maybe_column->rbegin()->second) << c.row_key;
+  }
+}
+
+TEST_P(ReadModifyWrite, FailedRuleRollsBackEarlierRules) {
+  auto const* const table_name =
+      "mutation_projects/test/instances/test/tables/test";
+
+  std::vector<std::string> column_families = {"column_family"};
+  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  ASSERT_STATUS_OK(maybe_table);
+  auto& table = maybe_table.value();
+
+  std::vector<SetCellParams> p = {{"column_family", "column_2", 1000, "abc"}};
+  ASSERT_STATUS_OK(SetCells(table, table_name, "0", p));
+
+  google::bigtable::v2::ReadModifyWriteRowRequest request;
+  request.set_table_name(table_name);
+  request.set_row_key("0");
+  auto* valid_rule = request.add_rules();
+  valid_rule->set_family_name("column_family");
+  valid_rule->set_column_qualifier("column_1");
+  valid_rule->set_increment_amount(1);
+  auto* failing_rule = request.add_rules();
+  failing_rule->set_family_name("column_family");
+  failing_rule->set_column_qualifier("column_2");
+  failing_rule->set_increment_amount(1);
+
+  auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
+  ASSERT_EQ(StatusCode::kInvalidArgument, maybe_response.status().code());
+
+  ASSERT_THAT(HasColumn(table, "column_family", "0", "column_1"),
+              StatusIs(StatusCode::kNotFound));
+  ASSERT_STATUS_OK(
+      HasCell(table, "column_family", "0", "column_2", 1000, "abc"));
+}
+
+TEST_P(ReadModifyWrite, IncrementColumnBeforeExistingColumn) {
+  auto const* const table_name =
+      "mutation_projects/test/instances/test/tables/test";
+
+  std::vector<std::string> column_families = {"column_family"};
+  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  ASSERT_STATUS_OK(maybe_table);
+  auto& table = maybe_table.value();
+
+  std::vector<SetCellParams> p = {
+      {"column_family", "column_2", 1000, "x"},
+  };
+  ASSERT_STATUS_OK(SetCells(table, table_name, "0", p));
+
+  auto constexpr kRMWText = R"pb(
+    table_name: "mutation_projects/test/instances/test/tables/test"
+    row_key: "0"
+    rules:
+    [ {
+      family_name: "column_family"
+      column_qualifier: "column_1"
+      increment_amount: 5
+    }]
+  )pb";
+
+  google::bigtable::v2::ReadModifyWriteRowRequest request;
+  ASSERT_TRUE(TextFormat::ParseFromString(kRMWText, &request));
+
+  ASSERT_STATUS_OK(table->ReadModifyWriteRow(request, kNoDeadline));
+
+  auto maybe_column = GetColumn(table, "column_family", "0", "column_1");
+  ASSERT_STATUS_OK(maybe_column);
+  ASSERT_EQ(1, maybe_column->size());
+  ASSERT_EQ(google::cloud::internal::EncodeBigEndian<std::int64_t>(5),
+            maybe_column->begin()->second);
+  ASSERT_STATUS_OK(HasCell(table, "column_family", "0", "column_2", 1000, "x"));
+}
+
+TEST_P(ReadModifyWrite, AppendColumnBeforeExistingColumn) {
+  auto const* const table_name =
+      "mutation_projects/test/instances/test/tables/test";
+
+  std::vector<std::string> column_families = {"column_family"};
+  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  ASSERT_STATUS_OK(maybe_table);
+  auto& table = maybe_table.value();
+
+  std::vector<SetCellParams> p = {{"column_family", "column_2", 1000, "x"}};
+  ASSERT_STATUS_OK(SetCells(table, table_name, "0", p));
+
+  google::bigtable::v2::ReadModifyWriteRowRequest request;
+  request.set_table_name(table_name);
+  request.set_row_key("0");
+  auto* rule = request.add_rules();
+  rule->set_family_name("column_family");
+  rule->set_column_qualifier("column_1");
+  rule->set_append_value("y");
+
+  ASSERT_STATUS_OK(table->ReadModifyWriteRow(request, kNoDeadline));
+
+  auto maybe_column = GetColumn(table, "column_family", "0", "column_1");
+  ASSERT_STATUS_OK(maybe_column);
+  ASSERT_EQ(1, maybe_column->size());
+  ASSERT_EQ("y", maybe_column->begin()->second);
+  ASSERT_STATUS_OK(HasCell(table, "column_family", "0", "column_2", 1000, "x"));
+}
+
+TEST_P(ReadModifyWrite, IncrementRowBeforeExistingRow) {
+  auto const* const table_name =
+      "mutation_projects/test/instances/test/tables/test";
+
+  std::vector<std::string> column_families = {"column_family"};
+  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  ASSERT_STATUS_OK(maybe_table);
+  auto& table = maybe_table.value();
+
+  std::vector<SetCellParams> p = {{"column_family", "column_1", 1000, "x"}};
+  ASSERT_STATUS_OK(SetCells(table, table_name, "1", p));
+
+  google::bigtable::v2::ReadModifyWriteRowRequest request;
+  request.set_table_name(table_name);
+  request.set_row_key("0");
+  auto* rule = request.add_rules();
+  rule->set_family_name("column_family");
+  rule->set_column_qualifier("column_1");
+  rule->set_increment_amount(5);
+
+  ASSERT_STATUS_OK(table->ReadModifyWriteRow(request, kNoDeadline));
+
+  auto maybe_column = GetColumn(table, "column_family", "0", "column_1");
+  ASSERT_STATUS_OK(maybe_column);
+  ASSERT_EQ(1, maybe_column->size());
+  ASSERT_EQ(google::cloud::internal::EncodeBigEndian<std::int64_t>(5),
+            maybe_column->begin()->second);
+  ASSERT_STATUS_OK(HasCell(table, "column_family", "1", "column_1", 1000, "x"));
 }
 
 TEST_P(MutationTimestampGranularity, NonMillisecondTimestampsRejected) {
