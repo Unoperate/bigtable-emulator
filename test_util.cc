@@ -118,6 +118,33 @@ Status SetCells(
   return schema;
 }
 
+::google::bigtable::admin::v2::ColumnFamily SumColumnFamily() {
+  ::google::bigtable::admin::v2::ColumnFamily column_family;
+  auto* aggregate =
+      column_family.mutable_value_type()->mutable_aggregate_type();
+  aggregate->mutable_sum();
+  aggregate->mutable_input_type()
+      ->mutable_int64_type()
+      ->mutable_encoding()
+      ->mutable_big_endian_bytes();
+  return column_family;
+}
+
+::google::bigtable::v2::MutateRowRequest AddToCellRequest(
+    std::string const& table_name, std::string const& row_key,
+    std::string const& column_family, std::string const& column_qualifier,
+    int64_t timestamp_micros, int64_t value) {
+  ::google::bigtable::v2::MutateRowRequest request;
+  request.set_table_name(table_name);
+  request.set_row_key(row_key);
+  auto* add_to_cell = request.add_mutations()->mutable_add_to_cell();
+  add_to_cell->set_family_name(column_family);
+  add_to_cell->mutable_column_qualifier()->set_raw_value(column_qualifier);
+  add_to_cell->mutable_timestamp()->set_raw_timestamp_micros(timestamp_micros);
+  add_to_cell->mutable_input()->set_int_value(value);
+  return request;
+}
+
 namespace {
 
 Status HasInMemoryCell(

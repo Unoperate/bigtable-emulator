@@ -31,6 +31,7 @@
 #include "rocksdb/table.h"
 #include "rocksdb/utilities/transaction.h"
 #include "rocksdb/utilities/transaction_db.h"
+#include "rocksdb/write_batch.h"
 #include "table_operations.h"
 #include <google/bigtable/admin/v2/bigtable_table_admin.pb.h>
 #include <google/bigtable/admin/v2/table.pb.h>
@@ -528,18 +529,12 @@ StatusOr<std::unique_ptr<TableOperations>> PersistentTableOperations::Restore(
   }
 
   if (metadata.has_intent()) {
-    for (auto const& id : metadata.intent().families_to_empty()) {
-      auto status = res->DropColumnFamily(id);
-      if (!status.ok()) {
-        return status;
-      }
-      status = res->CreateColumnFamily(id, schema.column_families().at(id));
-      if (!status.ok()) {
-        return status;
-      }
+    auto status = res->RecreateIntentFamilies(metadata);
+    if (!status.ok()) {
+      return status;
     }
     metadata.clear_intent();
-    auto status = res->PersistMetadata(metadata);
+    status = res->PersistMetadata(metadata);
     if (!status.ok()) {
       return status;
     }
@@ -596,21 +591,63 @@ StatusOr<std::size_t> PersistentTableOperations::GetRowCountEstimate() const {
 }
 
 Status PersistentTableOperations::RemoveAllDataFromColumnFamilies() {
-  return DropRowRange("");
+  auto metadata = LoadMetadata();
+  if (!metadata) {
+    return metadata.status();
+  }
+  if (metadata->schema().column_families().empty()) {
+    return Status();
+  }
+  auto unavailable = [this](Status const& status, std::string const& outcome) {
+    return UnavailableError(
+        status.message() + "; " + outcome,
+        GCP_ERROR_INFO().WithMetadata("table", table_name_));
+  };
+
+  for (auto const& cfd : metadata->schema().column_families()) {
+    metadata->mutable_intent()->add_families_to_empty(cfd.first);
+  }
+  auto status = PersistMetadata(*metadata);
+  if (!status.ok()) {
+    return unavailable(status, "outcome unknown until the emulator restarts");
+  }
+  status = RecreateIntentFamilies(*metadata);
+  if (!status.ok()) {
+    return unavailable(
+        status, "change committed; it completes when the emulator restarts");
+  }
+  metadata->clear_intent();
+  status = PersistMetadata(*metadata);
+  if (!status.ok()) {
+    return unavailable(
+        status, "change committed; it completes when the emulator restarts");
+  }
+  return Status();
 }
 
 Status PersistentTableOperations::DropRowRange(
     std::string const& row_key_prefix) {
-  auto const prefix = KeyCoder::EscapedRow(row_key_prefix);
-  auto txn = std::unique_ptr<rocksdb::Transaction>(
-      db_->BeginTransaction(rocksdb::WriteOptions()));
-  rocksdb::Endpoint start(prefix, false);
-  rocksdb::Endpoint end(prefix, true);
-  rocksdb::Status status;
-
-  // 1. Lock the specified range in every column family
-  for (auto& cf : column_families_) {
-    status = txn->GetRangeLock(cf.second->GetRaw(), start, end);
+  auto const start = KeyCoder::EscapedRow(row_key_prefix);
+  auto const next_row_prefix = KeyCoder::NextRowPrefix(row_key_prefix);
+  rocksdb::WriteBatch batch;
+  for (auto const& cf : column_families_) {
+    std::string end;
+    if (next_row_prefix) {
+      end = *next_row_prefix;
+    } else {
+      auto it = GetIterator(cf.second);
+      it->SeekToLast();
+      if (!it->status().ok()) {
+        return InternalError(
+            "Failed to find the last key: " + it->status().ToString(),
+            GCP_ERROR_INFO().WithMetadata("row key prefix", row_key_prefix));
+      }
+      if (!it->Valid() || it->key().compare(start) < 0) {
+        continue;
+      }
+      end = it->key().ToString() + '\0';
+    }
+    auto status = batch.DeleteRange(cf.second->GetRaw(), start, end);
     if (!status.ok()) {
       return InternalError(
           "Failed to drop row range: " + status.ToString(),
@@ -618,28 +655,23 @@ Status PersistentTableOperations::DropRowRange(
     }
   }
 
-  // 2. Delete specified (and locked) range in each column family.
-  for (auto& cf : column_families_) {
-    auto cf_it = std::unique_ptr<rocksdb::Iterator>(
-        txn->GetIterator(rocksdb::ReadOptions(), cf.second->GetRaw()));
-    cf_it->Seek(prefix);
-    while (cf_it->Valid() && cf_it->key().starts_with(prefix)) {
-      status = txn->Delete(cf.second->GetRaw(), cf_it->key());
-      if (!status.ok()) {
-        txn->Rollback();
-        return InternalError(
-            "Failed to drop row range: " + status.ToString(),
-            GCP_ERROR_INFO().WithMetadata("row key prefix", row_key_prefix));
-      }
-      cf_it->Next();
-    }
-  }
-
-  status = txn->Commit();
+  rocksdb::TransactionDBWriteOptimizations optimizations;
+  // Bypasses the row locks. Safe only because AdminOperations run under
+  // Table's exclusive lock, so no transaction of this table is in flight.
+  // The flag is an API requirement; under the WRITE_COMMITTED policy we use,
+  // TransactionDB accepts a DeleteRange only through Write() with
+  // skip_concurrency_control.
+  // TODO(gustaw): honour --sync_writes once BackendOptions::sync_writes is
+  // wired up.
+  optimizations.skip_concurrency_control = true;
+  auto status = db_->Write(rocksdb::WriteOptions(), optimizations, &batch);
   if (!status.ok()) {
-    return InternalError(
-        "Failed to drop row range: " + status.ToString(),
-        GCP_ERROR_INFO().WithMetadata("row key prefix", row_key_prefix));
+    return UnavailableError(
+        "Failed to drop row range: " + status.ToString() +
+            "; outcome unknown until the emulator restarts",
+        GCP_ERROR_INFO()
+            .WithMetadata("table", table_name_)
+            .WithMetadata("row key prefix", row_key_prefix));
   }
   return Status();
 }
@@ -721,24 +753,17 @@ PersistentTableOperations::ModifyColumnFamilies(
     return unavailable(status);
   }
 
-  for (auto const& id : families_to_recreate) {
-    status = DropColumnFamily(id);
-    if (!status.ok()) {
-      return unavailable(status);
-    }
-    status = CreateColumnFamily(id, target.column_families().at(id));
-    if (!status.ok()) {
-      return unavailable(status);
-    }
-  }
-
-  // Second commit point, made only when there is an intent: clears it. A
-  // failure between the two commits is completed at startup by replaying the
-  // intent, which is safe to repeat: dropping and re-creating an empty column
-  // family changes nothing. Once it succeeds, a later failure only leaves
-  // dropped column families behind, which startup drops because the schema
-  // doesn't name them.
   if (metadata.has_intent()) {
+    status = RecreateIntentFamilies(metadata);
+    if (!status.ok()) {
+      return unavailable(status);
+    }
+    // Second commit point, made only when there is an intent: clears it. A
+    // failure between the two commits is completed at startup by replaying
+    // the intent, which is safe to repeat: dropping and re-creating an empty
+    // column family changes nothing. Once it succeeds, a later failure only
+    // leaves dropped column families behind, which startup drops because the
+    // schema doesn't name them.
     metadata.clear_intent();
     status = PersistMetadata(metadata);
     if (!status.ok()) {
@@ -754,6 +779,24 @@ PersistentTableOperations::ModifyColumnFamilies(
   }
 
   return *std::move(maybe_target);
+}
+
+Status PersistentTableOperations::RecreateIntentFamilies(
+    TableMetadata const& metadata) {
+  auto const& schema = metadata.schema();
+  for (auto const& id : metadata.intent().families_to_empty()) {
+    auto status = DropColumnFamily(id);
+    if (!status.ok()) {
+      return status;
+    }
+    // Every caller checks or builds the intent from the schema, so `at` finds
+    // the family.
+    status = CreateColumnFamily(id, schema.column_families().at(id));
+    if (!status.ok()) {
+      return status;
+    }
+  }
+  return Status();
 }
 
 Status PersistentTableOperations::UpdateTable(

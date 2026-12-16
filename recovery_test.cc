@@ -1,7 +1,9 @@
+#include "google/cloud/internal/big_endian.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "backend.h"
 #include "column_family.h"
 #include "filter.h"
+#include "google/protobuf/util/message_differencer.h"
 #include "persistent/persistent_backend.h"
 #include "persistent/table_metadata.pb.h"
 #include "re2/re2.h"
@@ -319,7 +321,6 @@ TEST_F(PersistentModifyColumnFamiliesRecoveryTest, SchemaPersistsAcrossReload) {
   ASSERT_STATUS_OK(result);
 
   ASSERT_STATUS_OK(table->Close());
-  table.reset();
 
   auto maybe_loaded = LoadTable(kModifyTableName);
   ASSERT_STATUS_OK(maybe_loaded);
@@ -357,7 +358,6 @@ TEST_F(PersistentModifyColumnFamiliesRecoveryTest,
   ASSERT_STATUS_OK(SetCells(table, kModifyTableName, "row2", cells));
 
   ASSERT_STATUS_OK(table->Close());
-  table.reset();
 
   auto maybe_loaded = LoadTable(kModifyTableName);
   ASSERT_STATUS_OK(maybe_loaded);
@@ -393,7 +393,6 @@ TEST_F(PersistentModifyColumnFamiliesRecoveryTest,
   ASSERT_STATUS_OK(result);
 
   ASSERT_STATUS_OK(table->Close());
-  table.reset();
 
   auto maybe_loaded = LoadTable(kModifyTableName);
   ASSERT_STATUS_OK(maybe_loaded);
@@ -506,49 +505,61 @@ TEST(PersistentTableRestoreTest, RestoreDropsUnnamedColumnFamily) {
   EXPECT_THAT(names, ::testing::Not(::testing::Contains("cf_orphan")));
 }
 
-TEST(PersistentTableRestoreTest, RestoreReplaysIntent) {
+TEST(PersistentTableRestoreTest, DropAllSurvivesReopen) {
   std::string const table_name = "projects/p/instances/i/tables/t";
-  std::vector<std::string> families = {"f"};
-  auto table = CreateTable(table_name, families, true);
+  google::bigtable::admin::v2::ColumnFamily plain_family;
+  plain_family.mutable_gc_rule()->set_max_num_versions(1);
+  auto table = CreateTable(
+      CreateSchema(table_name,
+                   {{"f", plain_family}, {"sum", SumColumnFamily()}}),
+      true);
   ASSERT_STATUS_OK(table);
+  auto const schema = *(*table)->Schema();
   std::vector<SetCellParams> cells = {{"f", "c", 1000, "v"}};
   ASSERT_STATUS_OK(SetCells(*table, table_name, "row", cells));
+
+  google::bigtable::admin::v2::DropRowRangeRequest request;
+  request.set_name(table_name);
+  request.set_delete_all_data_from_table(true);
+  ASSERT_STATUS_OK((*table)->DropRowRange(request));
   ASSERT_STATUS_OK((*table)->Close());
 
   auto const db_path = TestDataDir() + "/tables/000001";
   ASSERT_NO_FATAL_FAILURE(WithDatabase(db_path, [](rocksdb::DB& db) {
-    auto metadata = ReadMetadata(db);
-    metadata.mutable_intent()->add_families_to_empty("f");
-    ASSERT_TRUE(db.Put(rocksdb::WriteOptions(), kTableMetadataKey,
-                       metadata.SerializeAsString())
-                    .ok());
+    EXPECT_FALSE(ReadMetadata(db).has_intent());
   }));
 
   auto restored = LoadTable(table_name);
   ASSERT_STATUS_OK(restored);
   EXPECT_THAT(HasPersistentRow(*restored, "f", "row"),
               StatusIs(StatusCode::kNotFound));
-  ASSERT_STATUS_OK((*restored)->Close());
-
-  ASSERT_NO_FATAL_FAILURE(WithDatabase(db_path, [](rocksdb::DB& db) {
-    EXPECT_FALSE(ReadMetadata(db).has_intent());
-  }));
+  EXPECT_TRUE(google::protobuf::util::MessageDifferencer::Equals(
+      schema, *(*restored)->Schema()));
 }
 
-TEST(PersistentTableRestoreTest, RestoreReplaysIntentForDroppedFamily) {
+TEST(PersistentTableRestoreTest, RestoreReplaysIntentForEveryFamily) {
   std::string const table_name = "projects/p/instances/i/tables/t";
-  std::vector<std::string> families = {"f"};
-  auto table = CreateTable(table_name, families, true);
+  auto table = CreateTable(
+      CreateSchema(table_name,
+                   {{"f", {}}, {"g", {}}, {"sum", SumColumnFamily()}}),
+      true);
   ASSERT_STATUS_OK(table);
-  std::vector<SetCellParams> cells = {{"f", "c", 1000, "v"}};
-  ASSERT_STATUS_OK(SetCells(*table, table_name, "row", cells));
+  auto const schema = *(*table)->Schema();
+  for (auto const& family : {"f", "g"}) {
+    std::vector<SetCellParams> cells = {{family, "c", 1000, "v"}};
+    ASSERT_STATUS_OK(SetCells(*table, table_name, "row", cells));
+  }
+  auto const add = AddToCellRequest(table_name, "row", "sum", "c", 1000, 100);
+  ASSERT_STATUS_OK((*table)->MutateRow(add, kNoDeadline));
   ASSERT_STATUS_OK((*table)->Close());
 
   auto const db_path = TestDataDir() + "/tables/000001";
   ASSERT_NO_FATAL_FAILURE(WithDatabase(
       db_path, [](rocksdb::DB& db, ColumnFamilyHandles const& handles) {
         auto metadata = ReadMetadata(db);
-        metadata.mutable_intent()->add_families_to_empty("f");
+        for (auto const& id : {"f", "g", "sum"}) {
+          metadata.mutable_intent()->add_families_to_empty(id);
+        }
         ASSERT_TRUE(db.Put(rocksdb::WriteOptions(), kTableMetadataKey,
                            metadata.SerializeAsString())
                         .ok());
@@ -558,8 +569,18 @@ TEST(PersistentTableRestoreTest, RestoreReplaysIntentForDroppedFamily) {
 
   auto restored = LoadTable(table_name);
   ASSERT_STATUS_OK(restored);
-  EXPECT_THAT(HasPersistentRow(*restored, "f", "row"),
-              StatusIs(StatusCode::kNotFound));
+  for (auto const& family : {"f", "g", "sum"}) {
+    EXPECT_THAT(HasPersistentRow(*restored, family, "row"),
+                StatusIs(StatusCode::kNotFound))
+        << family;
+  }
+  EXPECT_TRUE(google::protobuf::util::MessageDifferencer::Equals(
+      schema, *(*restored)->Schema()));
+  ASSERT_STATUS_OK((*restored)->MutateRow(add, kNoDeadline));
+  ASSERT_STATUS_OK((*restored)->MutateRow(add, kNoDeadline));
+  EXPECT_STATUS_OK(HasPersistentCell(
+      *restored, "sum", "row", "c", 1000,
+      google::cloud::internal::EncodeBigEndian<std::int64_t>(200)));
   ASSERT_STATUS_OK((*restored)->Close());
 
   ASSERT_NO_FATAL_FAILURE(WithDatabase(db_path, [](rocksdb::DB& db) {

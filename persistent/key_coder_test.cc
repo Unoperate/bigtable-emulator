@@ -106,6 +106,12 @@ TEST(KeyCoderTest, NextRowBytes) {
   EXPECT_EQ(KeyCoder::NextRow("a"), "a\0\x02"s);
 }
 
+TEST(KeyCoderTest, NextRowPrefixBytes) {
+  EXPECT_EQ(KeyCoder::NextRowPrefix("a\0"s), "a\x01"s);
+  EXPECT_EQ(KeyCoder::NextRowPrefix("a\xFF"s), "b"s);
+  EXPECT_EQ(KeyCoder::NextRowPrefix("\xFF\xFF"s), absl::nullopt);
+}
+
 TEST(KeyCoderTest, NextColumnBytes) {
   EXPECT_EQ(KeyCoder::NextColumn("a", "b"), "a\0\x01"s + "b\0\x02"s);
 }
@@ -216,6 +222,29 @@ TEST(KeyCoderTest, NextRowBoundsRow) {
             << absl::CHexEscape(bound) << " vs " << absl::CHexEscape(key);
       } else {
         EXPECT_LT(bound, key)
+            << absl::CHexEscape(bound) << " vs " << absl::CHexEscape(key);
+      }
+    }
+  }
+}
+
+TEST(KeyCoderTest, NextRowPrefixBoundsRowsWithPrefix) {
+  auto const key_parts = AllKeyParts();
+  for (auto const& row_prefix : kTrickyStrings) {
+    auto const maybe_bound = KeyCoder::NextRowPrefix(row_prefix);
+    if (!maybe_bound) {
+      EXPECT_EQ(row_prefix.find_first_not_of('\xFF'), std::string::npos)
+          << absl::CHexEscape(row_prefix);
+      continue;
+    }
+    auto const& bound = *maybe_bound;
+    for (auto const& parts : key_parts) {
+      auto const key = KeyCoder::Encode(parts.row, parts.col, parts.ts);
+      if (parts.row < row_prefix || absl::StartsWith(parts.row, row_prefix)) {
+        EXPECT_LT(key, bound)
+            << absl::CHexEscape(bound) << " vs " << absl::CHexEscape(key);
+      } else {
+        EXPECT_LE(bound, key)
             << absl::CHexEscape(bound) << " vs " << absl::CHexEscape(key);
       }
     }

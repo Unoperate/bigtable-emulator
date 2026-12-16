@@ -34,7 +34,8 @@ enum State {
 }
 
 // Set between the two commits of a ModifyColumnFamilies that empties
-// families; replayed at startup if the second commit is missing.
+// families, or of a DropRowRange that deletes all data; replayed at startup if
+// the second commit is missing.
 message Intent {
   repeated string families_to_empty = 1;
 }

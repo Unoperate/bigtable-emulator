@@ -66,7 +66,6 @@ TEST_F(PersistentModifyColumnFamiliesTest,
   std::vector<SetCellParams> cells = {{"default", "c", 1000, "v"}};
   ASSERT_STATUS_OK(SetCells(table, kTableName, "row", cells));
   ASSERT_STATUS_OK(table->Close());
-  table.reset();
 
   auto maybe_reopened = LoadTable(kTableName);
   ASSERT_STATUS_OK(maybe_reopened);
@@ -99,7 +98,6 @@ TEST_F(PersistentModifyColumnFamiliesTest, AggregateFamilyKeepsSumAfterReopen) {
 
   ASSERT_STATUS_OK(table->MutateRow(request, kNoDeadline));
   ASSERT_STATUS_OK(table->Close());
-  table.reset();
 
   auto maybe_reopened = LoadTable(kTableName);
   ASSERT_STATUS_OK(maybe_reopened);
@@ -152,7 +150,6 @@ TEST_F(PersistentModifyColumnFamiliesTest,
   create->mutable_create();
   ASSERT_STATUS_OK(table->ModifyColumnFamilies(request));
   ASSERT_STATUS_OK(table->Close());
-  table.reset();
 
   auto reopened = LoadTable(kTableName);
   ASSERT_STATUS_OK(reopened);

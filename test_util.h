@@ -64,6 +64,15 @@ StatusOr<std::shared_ptr<Table>> LoadTable(std::string const& table_name);
     std::map<std::string, ::google::bigtable::admin::v2::ColumnFamily> const&
         column_families);
 
+/// A family summing big-endian int64 values.
+::google::bigtable::admin::v2::ColumnFamily SumColumnFamily();
+
+/// A MutateRow request with one AddToCell.
+::google::bigtable::v2::MutateRowRequest AddToCellRequest(
+    std::string const& table_name, std::string const& row_key,
+    std::string const& column_family, std::string const& column_qualifier,
+    int64_t timestamp_micros, int64_t value);
+
 Status HasPersistentCell(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key,

@@ -4,6 +4,7 @@
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/status_or.h"
 #include "range_set.h"
+#include "absl/types/optional.h"
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -70,6 +71,16 @@ class KeyCoder {
    * to the next row.
    */
   static std::string NextRow(std::string_view row);
+
+  /**
+   * @param row_prefix row key prefix
+   * @return a key that is greater than every key of a row starting with the
+   * prefix and not greater than any key of a later row. Can be used as the
+   * end of rocksdb DeleteRange to drop the rows starting with the prefix.
+   * absl::nullopt if the prefix is all 0xFF bytes, as then no such key exists.
+   */
+  static absl::optional<std::string> NextRowPrefix(
+      std::string_view row_prefix);
 
   /**
    * @param row row key

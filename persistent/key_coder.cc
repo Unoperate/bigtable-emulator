@@ -67,6 +67,18 @@ std::string KeyCoder::NextRow(std::string_view row) {
   return absl::StrCat(Escape(row), kAfterSeparator);
 }
 
+absl::optional<std::string> KeyCoder::NextRowPrefix(
+    std::string_view row_prefix) {
+  auto end = Escape(row_prefix);
+  auto const last = end.find_last_not_of('\xFF');
+  if (last == std::string::npos) {
+    return absl::nullopt;
+  }
+  end.resize(last + 1);
+  ++end[last];
+  return end;
+}
+
 std::string KeyCoder::NextColumn(std::string_view row, std::string_view col) {
   return absl::StrCat(Escape(row), kSeparator, Escape(col), kAfterSeparator);
 }

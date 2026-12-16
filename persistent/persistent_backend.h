@@ -181,6 +181,10 @@ class PersistentTableOperations
  private:
   Status PersistMetadata(TableMetadata const& metadata);
 
+  /// Drops and re-creates the column families named in the intent of
+  /// `metadata`. Every family in the intent must be in its schema.
+  Status RecreateIntentFamilies(TableMetadata const& metadata);
+
   /// Creates the column family of `id` and adds it to `column_families_`.
   Status CreateColumnFamily(
       std::string const& id,
