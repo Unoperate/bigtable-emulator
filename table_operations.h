@@ -43,7 +43,6 @@ namespace bigtable {
 namespace emulator {
 
 namespace btproto = ::google::bigtable::v2;
-using Deadline = std::chrono::system_clock::time_point;
 
 Status ValidateAddToCellTransaction(
     ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
@@ -109,9 +108,8 @@ struct RowKeySample {
 /// Reached only under Table's data lock.
 class DataOperations {
  public:
-  /// `deadline` is ignored for now.
   virtual StatusOr<std::unique_ptr<RowTransaction>> NewRowTransaction(
-      std::string const& row_key, Deadline deadline) = 0;
+      std::string const& row_key) = 0;
 
   virtual StatusOr<CellStream> CreateCellStream(
       std::shared_ptr<StringRangeSet> range_set,
@@ -119,9 +117,6 @@ class DataOperations {
 
   /// Ends with the empty key.
   virtual StatusOr<std::vector<RowKeySample>> SampleRowKeys() = 0;
-
-  /// Called every MaintenanceInterval().
-  virtual void RunPeriodicMaintenance() = 0;
 
  protected:
   ~DataOperations() = default;
@@ -158,13 +153,6 @@ class TableOperations : public DataOperations, public AdminOperations {
 
   /// If false, Table takes its lock exclusively for data operations too.
   virtual bool AllowsConcurrentDataOperations() const = 0;
-
-  /// How often to call RunPeriodicMaintenance(); nullopt means never.
-  virtual absl::optional<std::chrono::milliseconds> MaintenanceInterval()
-      const = 0;
-
-  /// A non-OK status makes every request on the table fail.
-  virtual Status BackgroundError() const = 0;
 
   /// Closes the storage at shutdown, under the exclusive lock.
   virtual Status Close() = 0;

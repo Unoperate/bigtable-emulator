@@ -16,7 +16,7 @@
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/str_cat.h"
-#include "backend.h"
+#include "in_memory/in_memory_backend.h"
 #include "registry.h"
 #include "row_streamer.h"
 #include "to_grpc_status.h"
@@ -58,15 +58,15 @@ class EmulatorService final : public btproto::Bigtable::Service {
       : registry_(std::move(registry)) {}
 
   grpc::Status ReadRows(
-      grpc::ServerContext* context, btproto::ReadRowsRequest const* request,
+      grpc::ServerContext* /* context */,
+      btproto::ReadRowsRequest const* request,
       grpc::ServerWriter<btproto::ReadRowsResponse>* writer) override {
     auto maybe_table = registry_->FindTable(request->table_name());
     if (!maybe_table) {
       return ToGrpcStatus(maybe_table.status());
     }
     RowStreamer row_streamer(*writer);
-    return ToGrpcStatus(
-        (*maybe_table)->ReadRows(*request, row_streamer, *context));
+    return ToGrpcStatus((*maybe_table)->ReadRows(*request, row_streamer));
   }
 
   grpc::Status SampleRowKeys(
@@ -83,30 +83,29 @@ class EmulatorService final : public btproto::Bigtable::Service {
     return ToGrpcStatus(table->SampleRowKeys(writer));
   }
 
-  grpc::Status MutateRow(grpc::ServerContext* context,
+  grpc::Status MutateRow(grpc::ServerContext* /* context */,
                          btproto::MutateRowRequest const* request,
                          btproto::MutateRowResponse* /* response */) override {
     auto maybe_table = registry_->FindTable(request->table_name());
     if (!maybe_table) {
       return ToGrpcStatus(maybe_table.status());
     }
-    return ToGrpcStatus(
-        (*maybe_table)->MutateRow(*request, context->deadline()));
+    return ToGrpcStatus((*maybe_table)->MutateRow(*request));
   }
 
   grpc::Status MutateRows(
-      grpc::ServerContext* context, btproto::MutateRowsRequest const* request,
+      grpc::ServerContext* /* context */,
+      btproto::MutateRowsRequest const* request,
       grpc::ServerWriter<btproto::MutateRowsResponse>* writer) override {
     auto maybe_table = registry_->FindTable(request->table_name());
     if (!maybe_table) {
       return ToGrpcStatus(maybe_table.status());
     }
-    return ToGrpcStatus(
-        (*maybe_table)->MutateRows(*request, writer, context->deadline()));
+    return ToGrpcStatus((*maybe_table)->MutateRows(*request, writer));
   }
 
   grpc::Status CheckAndMutateRow(
-      grpc::ServerContext* context,
+      grpc::ServerContext* /* context */,
       btproto::CheckAndMutateRowRequest const* request,
       btproto::CheckAndMutateRowResponse* response) override {
     auto maybe_table = registry_->FindTable(request->table_name());
@@ -114,8 +113,7 @@ class EmulatorService final : public btproto::Bigtable::Service {
       return ToGrpcStatus(maybe_table.status());
     }
 
-    auto maybe_response =
-        (*maybe_table)->CheckAndMutateRow(*request, context->deadline());
+    auto maybe_response = (*maybe_table)->CheckAndMutateRow(*request);
     if (!maybe_response.ok()) {
       return ToGrpcStatus(maybe_response.status());
     }
@@ -133,7 +131,7 @@ class EmulatorService final : public btproto::Bigtable::Service {
   }
 
   grpc::Status ReadModifyWriteRow(
-      grpc::ServerContext* context,
+      grpc::ServerContext* /* context */,
       btproto::ReadModifyWriteRowRequest const* request,
       btproto::ReadModifyWriteRowResponse* response) override {
     auto maybe_table = registry_->FindTable(request->table_name());
@@ -141,8 +139,7 @@ class EmulatorService final : public btproto::Bigtable::Service {
       return ToGrpcStatus(maybe_table.status());
     }
 
-    auto maybe_response =
-        (*maybe_table)->ReadModifyWriteRow(*request, context->deadline());
+    auto maybe_response = (*maybe_table)->ReadModifyWriteRow(*request);
     if (!maybe_response) {
       return ToGrpcStatus(maybe_response.status());
     }
@@ -303,13 +300,8 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
 class DefaultEmulatorServer : public EmulatorServer {
  public:
   static StatusOr<std::unique_ptr<DefaultEmulatorServer>> Create(
-      std::string const& host, std::uint16_t port,
-      BackendOptions const& options) {
-    auto maybe_backend = Backend::Create(options);
-    if (!maybe_backend) {
-      return maybe_backend.status();
-    }
-    auto maybe_registry = Registry::Create(*std::move(maybe_backend));
+      std::string const& host, std::uint16_t port) {
+    auto maybe_registry = Registry::Create(std::make_unique<InMemoryBackend>());
     if (!maybe_registry) {
       return maybe_registry.status();
     }
@@ -354,9 +346,8 @@ class DefaultEmulatorServer : public EmulatorServer {
 };
 
 StatusOr<std::unique_ptr<EmulatorServer>> CreateDefaultEmulatorServer(
-    std::string const& host, std::uint16_t port,
-    BackendOptions const& options) {
-  auto maybe_server = DefaultEmulatorServer::Create(host, port, options);
+    std::string const& host, std::uint16_t port) {
+  auto maybe_server = DefaultEmulatorServer::Create(host, port);
   if (!maybe_server) {
     return maybe_server.status();
   }

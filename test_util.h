@@ -28,9 +28,6 @@ namespace cloud {
 namespace bigtable {
 namespace emulator {
 
-/// The deadline tests pass to Table's data methods: none.
-Deadline const kNoDeadline = Deadline::max();
-
 struct SetCellParams {
   std::string column_family_name;
   std::string column_qualifier;
@@ -44,20 +41,10 @@ Status SetCells(
     std::vector<SetCellParams>& set_cell_params);
 
 StatusOr<std::shared_ptr<Table>> CreateTable(
-    std::string const& table_name, std::vector<std::string>& column_families,
-    bool should_persist);
+    std::string const& table_name, std::vector<std::string>& column_families);
 
-/// A data directory of the running test's own, under Bazel's TEST_TMPDIR, so
-/// that tests and parallel test runs never share databases. Crashes outside of
-/// a running test.
-std::string TestDataDir();
-
-/// Creates a table outside of a Registry, in memory or under `TestDataDir()`.
 StatusOr<std::shared_ptr<Table>> CreateTable(
-    ::google::bigtable::admin::v2::Table schema, bool should_persist);
-
-/// Opens a persistent table created earlier under `TestDataDir()`.
-StatusOr<std::shared_ptr<Table>> LoadTable(std::string const& table_name);
+    ::google::bigtable::admin::v2::Table schema);
 
 ::google::bigtable::admin::v2::Table CreateSchema(
     std::string const& table_name,
@@ -73,26 +60,11 @@ StatusOr<std::shared_ptr<Table>> LoadTable(std::string const& table_name);
     std::string const& column_family, std::string const& column_qualifier,
     int64_t timestamp_micros, int64_t value);
 
-Status HasPersistentCell(
-    std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-    std::string const& column_family, std::string const& row_key,
-    std::string const& column_qualifier, int64_t timestamp_micros,
-    std::string const& value);
-
-Status HasPersistentRow(
-    std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-    std::string const& column_family, std::string const& row_key);
-
-/// Whether `table` is stored by the persistent backend.
-bool IsPersistent(Table& table);
-
-/// HasPersistentCell() on a persistent table, otherwise the in-memory check.
 Status HasCell(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
                std::string const& column_family, std::string const& row_key,
                std::string const& column_qualifier, int64_t timestamp_micros,
                std::string const& value);
 
-/// HasPersistentRow() on a persistent table, otherwise the in-memory check.
 Status HasRow(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
               std::string const& column_family, std::string const& row_key);
 

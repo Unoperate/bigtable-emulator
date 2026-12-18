@@ -24,9 +24,6 @@
 #include "column_family.h"
 #include "in_memory/in_memory_backend.h"
 #include "in_memory/in_memory_column_family.h"
-#include "persistent/key_coder.h"
-#include "persistent/persistent_backend.h"
-#include "persistent/persistent_column_family.h"
 #include "table.h"
 #include "test_util.h"
 #include <google/bigtable/admin/v2/bigtable_table_admin.pb.h>
@@ -37,7 +34,6 @@
 #include <gtest/gtest.h>
 #include <chrono>
 #include <cstdint>
-#include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
@@ -67,7 +63,7 @@ Status SetCellsInMultipleRows(
   return Status();
 }
 
-StatusOr<bool> HasInMemoryRowBool(
+StatusOr<bool> HasRowBool(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key) {
   auto* utilities =
@@ -89,55 +85,11 @@ StatusOr<bool> HasInMemoryRowBool(
   return true;
 }
 
-StatusOr<bool> HasPersistentRowBool(
-    std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-    std::string const& column_family, std::string const& row_key) {
-  auto* utilities =
-      static_cast<PersistentTableOperations*>(table->GetUtilities());
-  auto column_family_it = utilities->find(column_family);
-  if (column_family_it == utilities->end()) {
-    return NotFoundError(
-        "column family not found in table",
-        GCP_ERROR_INFO().WithMetadata("column family", column_family));
-  }
-
-  auto const& cf = std::static_pointer_cast<PersistentColumnFamily>(
-      column_family_it->second);
-  auto iter = utilities->GetIterator(cf);
-  std::string const row_prefix = KeyCoder::EscapedRowWithSeparator(row_key);
-  iter->Seek(row_prefix);
-  return iter->Valid() && iter->key().starts_with(row_prefix);
-}
-
-StatusOr<bool> HasRowBool(
-    std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-    std::string const& column_family, std::string const& row_key) {
-  if (IsPersistent(*table)) {
-    return HasPersistentRowBool(table, column_family, row_key);
-  }
-  return HasInMemoryRowBool(table, column_family, row_key);
-}
-
-std::string BackendName(::testing::TestParamInfo<bool> const& info) {
-  return info.param ? "Persistent" : "InMemory";
-}
-
-/// Runs each test on both backends; GetParam() is true for the persistent
-/// one.
-class DropRowRange : public ::testing::TestWithParam<bool> {
- protected:
-  void SetUp() override { std::filesystem::remove_all(TestDataDir()); }
-  void TearDown() override { std::filesystem::remove_all(TestDataDir()); }
-};
-
-INSTANTIATE_TEST_SUITE_P(Backends, DropRowRange, ::testing::Bool(),
-                         BackendName);
-
-TEST_P(DropRowRange, DropAll) {
+TEST(DropRowRange, DropAll) {
   std::vector<std::string> column_families = {"column_family_1",
                                               "column_family_2"};
 
-  auto maybe_table = CreateTable(kTableName, column_families, GetParam());
+  auto maybe_table = CreateTable(kTableName, column_families);
   ASSERT_STATUS_OK(maybe_table);
 
   auto table = maybe_table.value();
@@ -169,11 +121,11 @@ TEST_P(DropRowRange, DropAll) {
   }
 }
 
-TEST_P(DropRowRange, DeleteAllFalseKeepsRows) {
+TEST(DropRowRange, DeleteAllFalseKeepsRows) {
   std::vector<std::string> column_families = {"column_family_1",
                                               "column_family_2"};
 
-  auto maybe_table = CreateTable(kTableName, column_families, GetParam());
+  auto maybe_table = CreateTable(kTableName, column_families);
   ASSERT_STATUS_OK(maybe_table);
 
   auto table = maybe_table.value();
@@ -204,11 +156,11 @@ TEST_P(DropRowRange, DeleteAllFalseKeepsRows) {
   }
 }
 
-TEST_P(DropRowRange, DropSome) {
+TEST(DropRowRange, DropSome) {
   std::vector<std::string> column_families = {"column_family_1",
                                               "column_family_2"};
 
-  auto maybe_table = CreateTable(kTableName, column_families, GetParam());
+  auto maybe_table = CreateTable(kTableName, column_families);
   ASSERT_STATUS_OK(maybe_table);
 
   auto table = maybe_table.value();
@@ -253,7 +205,7 @@ TEST_P(DropRowRange, DropSome) {
   }
 }
 
-TEST_P(DropRowRange, PrefixDropsOnlyRowsStartingWithIt) {
+TEST(DropRowRange, PrefixDropsOnlyRowsStartingWithIt) {
   struct Case {
     std::string row_prefix;
     std::vector<std::string> rows_to_keep;
@@ -265,7 +217,7 @@ TEST_P(DropRowRange, PrefixDropsOnlyRowsStartingWithIt) {
       {"\xFF", {"\xFE", "\xFE\xFF"}, {"\xFF", "\xFF\0"s, "\xFF\xFF"}},
   };
   std::vector<std::string> column_families = {"cf"};
-  auto maybe_table = CreateTable(kTableName, column_families, GetParam());
+  auto maybe_table = CreateTable(kTableName, column_families);
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
 
@@ -296,9 +248,9 @@ TEST_P(DropRowRange, PrefixDropsOnlyRowsStartingWithIt) {
   }
 }
 
-TEST_P(DropRowRange, MaxBytePrefixKeepsRowsBelowIt) {
+TEST(DropRowRange, MaxBytePrefixKeepsRowsBelowIt) {
   std::vector<std::string> column_families = {"empty", "below"};
-  auto maybe_table = CreateTable(kTableName, column_families, GetParam());
+  auto maybe_table = CreateTable(kTableName, column_families);
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
   std::vector<SetCellParams> cells = {{"below", "c", 1000, "v"}};
@@ -314,9 +266,9 @@ TEST_P(DropRowRange, MaxBytePrefixKeepsRowsBelowIt) {
   EXPECT_TRUE(*has_row);
 }
 
-TEST_P(DropRowRange, InvalidRequestFailsBeforeTableAccess) {
+TEST(DropRowRange, InvalidRequestFailsBeforeTableAccess) {
   std::vector<std::string> column_families = {"cf"};
-  auto maybe_table = CreateTable(kTableName, column_families, GetParam());
+  auto maybe_table = CreateTable(kTableName, column_families);
   ASSERT_STATUS_OK(maybe_table);
   // Closing the table resets its operations_, so any request that reaches
   // AdminOperations() fails with kNotFound. Getting kInvalidArgument shows each
@@ -337,22 +289,22 @@ TEST_P(DropRowRange, InvalidRequestFailsBeforeTableAccess) {
   }
 }
 
-TEST_P(DropRowRange, DropAllKeepsAggregateFamily) {
-  auto maybe_table = CreateTable(
-      CreateSchema(kTableName, {{"sum", SumColumnFamily()}}), GetParam());
+TEST(DropRowRange, DropAllKeepsAggregateFamily) {
+  auto maybe_table =
+      CreateTable(CreateSchema(kTableName, {{"sum", SumColumnFamily()}}));
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
 
   auto const add = AddToCellRequest(kTableName, "row", "sum", "c", 1000, 100);
-  ASSERT_STATUS_OK(table->MutateRow(add, kNoDeadline));
+  ASSERT_STATUS_OK(table->MutateRow(add));
 
   ::google::bigtable::admin::v2::DropRowRangeRequest request;
   request.set_name(kTableName);
   request.set_delete_all_data_from_table(true);
   ASSERT_STATUS_OK(table->DropRowRange(request));
 
-  ASSERT_STATUS_OK(table->MutateRow(add, kNoDeadline));
-  ASSERT_STATUS_OK(table->MutateRow(add, kNoDeadline));
+  ASSERT_STATUS_OK(table->MutateRow(add));
+  ASSERT_STATUS_OK(table->MutateRow(add));
   EXPECT_STATUS_OK(
       HasCell(table, "sum", "row", "c", 1000,
               google::cloud::internal::EncodeBigEndian<std::int64_t>(200)));

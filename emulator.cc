@@ -39,18 +39,14 @@ ABSL_FLAG(std::string, host, "localhost",
           "the address to bind to on the local machine");
 ABSL_FLAG(std::uint16_t, port, 8888,
           "the port to bind to on the local machine");
-ABSL_FLAG(std::string, data_dir, "",
-          "the directory to persist the tables in; empty keeps them in memory");
 
 int main(int argc, char* argv[]) {
-  absl::SetProgramUsageMessage(absl::StrCat(
-      "Usage: ", argv[0], " --host=<host> --port=<port> [--data_dir=<dir>]"));
+  absl::SetProgramUsageMessage(
+      absl::StrCat("Usage: ", argv[0], " --host=<host> --port=<port>"));
   absl::ParseCommandLine(argc, argv);
-  google::cloud::bigtable::emulator::BackendOptions options;
-  options.data_dir = absl::GetFlag(FLAGS_data_dir);
   auto maybe_server =
       google::cloud::bigtable::emulator::CreateDefaultEmulatorServer(
-          absl::GetFlag(FLAGS_host), absl::GetFlag(FLAGS_port), options);
+          absl::GetFlag(FLAGS_host), absl::GetFlag(FLAGS_port));
   if (!maybe_server) {
     std::cerr << "CreateDefaultEmulatorServer() failed: "
               << maybe_server.status() << std::endl;

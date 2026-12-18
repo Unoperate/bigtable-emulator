@@ -76,17 +76,14 @@ class InMemoryTableOperations
   static StatusOr<std::unique_ptr<TableOperations>> Create(
       google::bigtable::admin::v2::Table const& schema);
 
-  /// `deadline` is ignored: the table lock is already exclusive.
   StatusOr<std::unique_ptr<RowTransaction>> NewRowTransaction(
-      std::string const& row_key, Deadline deadline) override;
+      std::string const& row_key) override;
 
   StatusOr<CellStream> CreateCellStream(
       std::shared_ptr<StringRangeSet> range_set,
       absl::optional<google::bigtable::v2::RowFilter>) const override;
 
   StatusOr<std::vector<RowKeySample>> SampleRowKeys() override;
-
-  void RunPeriodicMaintenance() override {}
 
   Status RemoveAllDataFromColumnFamilies() override {
     for (auto& column_family : column_families_) {
@@ -122,13 +119,6 @@ class InMemoryTableOperations
   Status CommitDeletion() override { return Status(); }
 
   bool AllowsConcurrentDataOperations() const override { return false; }
-
-  absl::optional<std::chrono::milliseconds> MaintenanceInterval()
-      const override {
-    return absl::nullopt;
-  }
-
-  Status BackgroundError() const override { return Status(); }
 
   Status Close() override { return Status(); }
 

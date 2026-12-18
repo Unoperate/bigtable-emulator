@@ -22,8 +22,6 @@
 #include "column_family.h"
 #include "in_memory/in_memory_backend.h"
 #include "in_memory/in_memory_column_family.h"
-#include "persistent/persistent_backend.h"
-#include "persistent/persistent_column_family.h"
 #include "table.h"
 #include "test_util.h"
 #include <google/bigtable/admin/v2/table.pb.h>
@@ -36,7 +34,6 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
-#include <filesystem>
 #include <limits>
 #include <map>
 #include <memory>
@@ -102,7 +99,7 @@ Status DeleteFromFamilies(
     delete_from_family_mutation->set_family_name(column_family);
   }
 
-  return table->MutateRow(mutation_request, kNoDeadline);
+  return table->MutateRow(mutation_request);
 }
 
 struct DeleteFromColumnParams {
@@ -129,10 +126,10 @@ Status DeleteFromColumns(
         param.timestamp_range);
   }
 
-  return table->MutateRow(mutation_request, kNoDeadline);
+  return table->MutateRow(mutation_request);
 }
 
-Status HasInMemoryColumn(
+Status HasColumn(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key,
     std::string const& column_qualifier) {
@@ -166,40 +163,7 @@ Status HasInMemoryColumn(
   return Status();
 }
 
-Status HasPersistentColumn(
-    std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-    std::string const& column_family, std::string const& row_key,
-    std::string const& column_qualifier) {
-  auto* utilities =
-      static_cast<PersistentTableOperations*>(table->GetUtilities());
-  auto column_family_it = utilities->find(column_family);
-  if (column_family_it == utilities->end()) {
-    return NotFoundError(
-        "column family not found in table",
-        GCP_ERROR_INFO().WithMetadata("column family", column_family));
-  }
-
-  auto const& cf = std::static_pointer_cast<PersistentColumnFamily>(
-      column_family_it->second);
-
-  auto const column_prefix =
-      KeyCoder::EscapedRowColWithSeparator(row_key, column_qualifier);
-  auto iter = utilities->GetIterator(cf);
-  iter->Seek(column_prefix);
-
-  if (!iter->Valid() || !iter->key().starts_with(column_prefix)) {
-    return NotFoundError(
-        "column not found in column family",
-        GCP_ERROR_INFO()
-            .WithMetadata("row key", row_key)
-            .WithMetadata("column family", column_family)
-            .WithMetadata("column qualifier", column_qualifier));
-  }
-
-  return Status();
-}
-
-StatusOr<std::map<std::chrono::microseconds, std::string>> GetInMemoryColumn(
+StatusOr<std::map<std::chrono::microseconds, std::string>> GetColumn(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key,
     std::string const& column_qualifier) {
@@ -234,68 +198,6 @@ StatusOr<std::map<std::chrono::microseconds, std::string>> GetInMemoryColumn(
       column_row_it->second.begin(), column_row_it->second.end());
 
   return ret;
-}
-
-StatusOr<std::map<std::chrono::microseconds, std::string>> GetPersistentColumn(
-    std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-    std::string const& column_family, std::string const& row_key,
-    std::string const& column_qualifier) {
-  auto* utilities =
-      static_cast<PersistentTableOperations*>(table->GetUtilities());
-  auto column_family_it = utilities->find(column_family);
-  if (column_family_it == utilities->end()) {
-    return NotFoundError(
-        "column family not found in table",
-        GCP_ERROR_INFO().WithMetadata("column family", column_family));
-  }
-
-  auto const& cf = std::static_pointer_cast<PersistentColumnFamily>(
-      column_family_it->second);
-
-  auto const column_prefix =
-      KeyCoder::EscapedRowColWithSeparator(row_key, column_qualifier);
-  auto iter = utilities->GetIterator(cf);
-  iter->Seek(column_prefix);
-
-  std::map<std::chrono::microseconds, std::string> ret;
-  for (; iter->Valid() && iter->key().starts_with(column_prefix);
-       iter->Next()) {
-    auto decoded = KeyCoder::Decode(iter->key().ToStringView());
-    if (!decoded) {
-      return decoded.status();
-    }
-    ret.emplace(std::chrono::microseconds(decoded->timestamp),
-                iter->value().ToString());
-  }
-  if (ret.empty()) {
-    return NotFoundError(
-        "column not found in column family",
-        GCP_ERROR_INFO()
-            .WithMetadata("row key", row_key)
-            .WithMetadata("column family", column_family)
-            .WithMetadata("column qualifier", column_qualifier));
-  }
-  return ret;
-}
-
-Status HasColumn(
-    std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-    std::string const& column_family, std::string const& row_key,
-    std::string const& column_qualifier) {
-  if (IsPersistent(*table)) {
-    return HasPersistentColumn(table, column_family, row_key, column_qualifier);
-  }
-  return HasInMemoryColumn(table, column_family, row_key, column_qualifier);
-}
-
-StatusOr<std::map<std::chrono::microseconds, std::string>> GetColumn(
-    std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-    std::string const& column_family, std::string const& row_key,
-    std::string const& column_qualifier) {
-  if (IsPersistent(*table)) {
-    return GetPersistentColumn(table, column_family, row_key, column_qualifier);
-  }
-  return GetInMemoryColumn(table, column_family, row_key, column_qualifier);
 }
 
 StatusOr<google::bigtable::v2::Column> GetResponseColumn(
@@ -377,34 +279,7 @@ StatusOr<google::bigtable::v2::Column> GetResponseColumn(
 //
 // Supplied with a timestamp < -1, it should return an error and fail the entire
 // mutation chain.
-std::string BackendName(::testing::TestParamInfo<bool> const& info) {
-  return info.param ? "Persistent" : "InMemory";
-}
-
-/// Runs each test on both backends; GetParam() is true for the persistent
-/// one.
-class MutationsTest : public ::testing::TestWithParam<bool> {
- protected:
-  void SetUp() override { std::filesystem::remove_all(TestDataDir()); }
-  void TearDown() override { std::filesystem::remove_all(TestDataDir()); }
-};
-
-class TransactionRollback : public MutationsTest {};
-
-class ReadModifyWrite : public MutationsTest {};
-
-class MutationTimestampGranularity : public MutationsTest {};
-
-INSTANTIATE_TEST_SUITE_P(Backends, TransactionRollback, ::testing::Bool(),
-                         BackendName);
-
-INSTANTIATE_TEST_SUITE_P(Backends, ReadModifyWrite, ::testing::Bool(),
-                         BackendName);
-
-INSTANTIATE_TEST_SUITE_P(Backends, MutationTimestampGranularity,
-                         ::testing::Bool(), BackendName);
-
-TEST_P(TransactionRollback, ZeroOrNegativeTimestampHandling) {
+TEST(TransactionRollback, ZeroOrNegativeTimestampHandling) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
@@ -417,7 +292,7 @@ TEST_P(TransactionRollback, ZeroOrNegativeTimestampHandling) {
   auto const* data = "test";
 
   std::vector<std::string> column_families = {column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
@@ -496,7 +371,7 @@ TEST_P(TransactionRollback, ZeroOrNegativeTimestampHandling) {
 }
 
 // Does the SetCell mutation work to set a cell to a specific value?
-TEST_P(TransactionRollback, SetCellBasicFunction) {
+TEST(TransactionRollback, SetCellBasicFunction) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
@@ -509,7 +384,7 @@ TEST_P(TransactionRollback, SetCellBasicFunction) {
   auto const* data = "test";
 
   std::vector<std::string> column_families = {column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
@@ -530,7 +405,7 @@ TEST_P(TransactionRollback, SetCellBasicFunction) {
 // Test that an old value is correctly restored in a pre-populated
 // cell, when one of a set of SetCell mutations fails after the cell
 // had been updated with a new value.
-TEST_P(TransactionRollback, TestRestoreValue) {
+TEST(TransactionRollback, TestRestoreValue) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
@@ -548,7 +423,7 @@ TEST_P(TransactionRollback, TestRestoreValue) {
   auto const* const good_mutation_data = "expected to succeed";
 
   std::vector<std::string> column_families = {valid_column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
 
@@ -594,7 +469,7 @@ TEST_P(TransactionRollback, TestRestoreValue) {
 
 // Test that a new cell introduced in a chain of SetCell mutations is
 // deleted on rollback if a subsequent mutation fails.
-TEST_P(TransactionRollback, DeleteValue) {
+TEST(TransactionRollback, DeleteValue) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
@@ -608,7 +483,7 @@ TEST_P(TransactionRollback, DeleteValue) {
   // name.
   auto const* const valid_column_family_name = "test";
   std::vector<std::string> column_families = {valid_column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
 
@@ -650,7 +525,7 @@ TEST_P(TransactionRollback, DeleteValue) {
 // column family name that is not in the table schema) then the column
 // and any of the cells introduced is deleted in the rollback, but
 // that any pre-transaction-attemot data in the row is unaffected.
-TEST_P(TransactionRollback, DeleteColumn) {
+TEST(TransactionRollback, DeleteColumn) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
@@ -664,7 +539,7 @@ TEST_P(TransactionRollback, DeleteColumn) {
   // name.
   auto const* const valid_column_family_name = "test";
   std::vector<std::string> column_families = {valid_column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
 
@@ -700,7 +575,7 @@ TEST_P(TransactionRollback, DeleteColumn) {
 // Test that a chain of SetCell mutations that initially introduces a
 // new row, but one of which eventually fails, will end with the whole
 // row rolled back.
-TEST_P(TransactionRollback, DeleteRow) {
+TEST(TransactionRollback, DeleteRow) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
@@ -714,7 +589,7 @@ TEST_P(TransactionRollback, DeleteRow) {
   // name.
   auto const* const valid_column_family_name = "test";
   std::vector<std::string> column_families = {valid_column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
 
@@ -738,7 +613,7 @@ TEST_P(TransactionRollback, DeleteRow) {
 // Does the DeleteFromfamily mutation work to delete a row from a
 // specific family and does it rows with the same row key in other
 // column families alone?
-TEST_P(TransactionRollback, DeleteFromFamilyBasicFunction) {
+TEST(TransactionRollback, DeleteFromFamilyBasicFunction) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
@@ -754,7 +629,7 @@ TEST_P(TransactionRollback, DeleteFromFamilyBasicFunction) {
 
   std::vector<std::string> column_families = {column_family_name,
                                               second_column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
@@ -788,7 +663,7 @@ TEST_P(TransactionRollback, DeleteFromFamilyBasicFunction) {
 
 // Test that DeleteFromfamily can be rolled back in case a subsequent
 // mutation fails.
-TEST_P(TransactionRollback, DeleteFromFamilyRollback) {
+TEST(TransactionRollback, DeleteFromFamilyRollback) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
@@ -808,7 +683,7 @@ TEST_P(TransactionRollback, DeleteFromFamilyRollback) {
       "i_do_not_exist_in_the_schema";
 
   std::vector<std::string> column_families = {column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
@@ -856,7 +731,7 @@ TEST_P(TransactionRollback, DeleteFromFamilyRollback) {
 }
 
 // Does DeleteFromColumn basically work?
-TEST_P(TransactionRollback, DeleteFromColumnBasicFunction) {
+TEST(TransactionRollback, DeleteFromColumnBasicFunction) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
@@ -868,7 +743,7 @@ TEST_P(TransactionRollback, DeleteFromColumnBasicFunction) {
   auto const* data = "test";
 
   std::vector<std::string> column_families = {column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
@@ -898,7 +773,7 @@ TEST_P(TransactionRollback, DeleteFromColumnBasicFunction) {
   ASSERT_NE(Status(), status);
 }
 
-TEST_P(TransactionRollback, DeleteFromColumnDoesntDeleteAcrossRows) {
+TEST(TransactionRollback, DeleteFromColumnDoesntDeleteAcrossRows) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
   auto const* const row_key_a = "a";
@@ -908,7 +783,7 @@ TEST_P(TransactionRollback, DeleteFromColumnDoesntDeleteAcrossRows) {
   auto const* data = "test";
 
   std::vector<std::string> column_families = {column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
@@ -940,7 +815,7 @@ TEST_P(TransactionRollback, DeleteFromColumnDoesntDeleteAcrossRows) {
       HasColumn(table, column_family_name, row_key_a, column_qualifier));
 }
 
-TEST_P(TransactionRollback, DeleteFromColumnWithoutTimeRange) {
+TEST(TransactionRollback, DeleteFromColumnWithoutTimeRange) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
   auto const* const row_key = "a";
@@ -949,7 +824,7 @@ TEST_P(TransactionRollback, DeleteFromColumnWithoutTimeRange) {
   auto const* data = "test";
 
   std::vector<std::string> column_families = {column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
@@ -975,7 +850,7 @@ TEST_P(TransactionRollback, DeleteFromColumnWithoutTimeRange) {
               StatusIs(StatusCode::kNotFound));
 }
 
-TEST_P(TransactionRollback, DeleteFromColumnWithUnspecifiedEndTimestamp) {
+TEST(TransactionRollback, DeleteFromColumnWithUnspecifiedEndTimestamp) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
   auto const* const row_key = "a";
@@ -984,7 +859,7 @@ TEST_P(TransactionRollback, DeleteFromColumnWithUnspecifiedEndTimestamp) {
   auto const* data = "test";
 
   std::vector<std::string> column_families = {column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
@@ -1016,13 +891,13 @@ TEST_P(TransactionRollback, DeleteFromColumnWithUnspecifiedEndTimestamp) {
   }
 }
 
-TEST_P(TransactionRollback, DeleteFromColumnOnlyDeletesTargetColumn) {
+TEST(TransactionRollback, DeleteFromColumnOnlyDeletesTargetColumn) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
   auto const* data = "test";
 
   std::vector<std::string> column_families = {"test", "other"};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
@@ -1046,7 +921,7 @@ TEST_P(TransactionRollback, DeleteFromColumnOnlyDeletesTargetColumn) {
   ASSERT_STATUS_OK(HasCell(table, "test", "ab", "test", 1000, data));
 }
 
-TEST_P(TransactionRollback, DeleteFromColumnDeletesCellSetInSameRequest) {
+TEST(TransactionRollback, DeleteFromColumnDeletesCellSetInSameRequest) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
   auto const* const row_key = "a";
@@ -1054,7 +929,7 @@ TEST_P(TransactionRollback, DeleteFromColumnDeletesCellSetInSameRequest) {
   auto const* const column_qualifier = "test";
 
   std::vector<std::string> column_families = {column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
@@ -1072,13 +947,13 @@ TEST_P(TransactionRollback, DeleteFromColumnDeletesCellSetInSameRequest) {
   delete_from_column->set_family_name(column_family_name);
   delete_from_column->set_column_qualifier(column_qualifier);
 
-  ASSERT_STATUS_OK(table->MutateRow(request, kNoDeadline));
+  ASSERT_STATUS_OK(table->MutateRow(request));
 
   ASSERT_THAT(HasColumn(table, column_family_name, row_key, column_qualifier),
               StatusIs(StatusCode::kNotFound));
 }
 
-TEST_P(TransactionRollback, DeleteFromColumnPartial) {
+TEST(TransactionRollback, DeleteFromColumnPartial) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
   auto const* const row_key = "a";
@@ -1087,7 +962,7 @@ TEST_P(TransactionRollback, DeleteFromColumnPartial) {
   auto const* data = "test";
 
   std::vector<std::string> column_families = {column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
@@ -1126,7 +1001,7 @@ TEST_P(TransactionRollback, DeleteFromColumnPartial) {
 }
 
 // Does DeleteFromColumn rollback work?
-TEST_P(TransactionRollback, DeleteFromColumnRollback) {
+TEST(TransactionRollback, DeleteFromColumnRollback) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
@@ -1142,7 +1017,7 @@ TEST_P(TransactionRollback, DeleteFromColumnRollback) {
   auto const* data = "test";
 
   std::vector<std::string> column_families = {column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
@@ -1186,7 +1061,7 @@ TEST_P(TransactionRollback, DeleteFromColumnRollback) {
 }
 
 // Can we delete a row from all column families?
-TEST_P(TransactionRollback, DeleteFromRowBasicFunction) {
+TEST(TransactionRollback, DeleteFromRowBasicFunction) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
@@ -1201,7 +1076,7 @@ TEST_P(TransactionRollback, DeleteFromRowBasicFunction) {
 
   std::vector<std::string> column_families = {column_family_name,
                                               second_column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
@@ -1229,7 +1104,7 @@ TEST_P(TransactionRollback, DeleteFromRowBasicFunction) {
   auto* mutation_request_mutation = mutation_request.add_mutations();
   mutation_request_mutation->mutable_delete_from_row();
 
-  ASSERT_STATUS_OK(table->MutateRow(mutation_request, kNoDeadline));
+  ASSERT_STATUS_OK(table->MutateRow(mutation_request));
   ASSERT_EQ(false, HasCell(table, column_family_name, row_key, column_qualifier,
                            timestamp_micros, data)
                        .ok());
@@ -1240,8 +1115,7 @@ TEST_P(TransactionRollback, DeleteFromRowBasicFunction) {
 
 // Does AddToCell reject requests to add to a cell in a column family
 // not provisioned for aggregation?
-TEST_P(TransactionRollback,
-       AddToCellRejectsRequestsToNonAggregateColumnFamily) {
+TEST(TransactionRollback, AddToCellRejectsRequestsToNonAggregateColumnFamily) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
@@ -1253,8 +1127,7 @@ TEST_P(TransactionRollback,
   auto const timestamp_micros = 1000;
 
   auto maybe_table = CreateTable(
-      CreateSchema(table_name, {{column_family_name, column_family}}),
-      GetParam());
+      CreateSchema(table_name, {{column_family_name, column_family}}));
 
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
@@ -1278,11 +1151,11 @@ TEST_P(TransactionRollback,
   // Should fail because `column_family' has not been provisioned for
   // aggregation. i.e. its value_type is not set all, in this case (it
   // would need to be set to `Aggregate'.
-  ASSERT_NE(Status(), table->MutateRow(mutation_request, kNoDeadline));
+  ASSERT_NE(Status(), table->MutateRow(mutation_request));
 }
 
 // Test basic functionality of AddToCell Sum aggregation.
-TEST_P(TransactionRollback, AddToCellTestSum) {
+TEST(TransactionRollback, AddToCellTestSum) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
@@ -1292,12 +1165,10 @@ TEST_P(TransactionRollback, AddToCellTestSum) {
   // now be stored as given.
   auto const timestamp_micros = 0;
 
-  auto maybe_table = CreateTable(
-      CreateSchema(table_name,
-                   {{column_family_name,
-                     MakeBEAggregateCFProto(
-                         google::bigtable::admin::v2::Type::Aggregate::kSum)}}),
-      GetParam());
+  auto maybe_table = CreateTable(CreateSchema(
+      table_name, {{column_family_name,
+                    MakeBEAggregateCFProto(
+                        google::bigtable::admin::v2::Type::Aggregate::kSum)}}));
   ASSERT_STATUS_OK(maybe_table);
 
   auto table = maybe_table.value();
@@ -1318,7 +1189,7 @@ TEST_P(TransactionRollback, AddToCellTestSum) {
   auto* mutable_input = add_to_cell_mutation->mutable_input();
   mutable_input->set_int_value(100);
 
-  ASSERT_EQ(Status(), table->MutateRow(mutation_request, kNoDeadline));
+  ASSERT_EQ(Status(), table->MutateRow(mutation_request));
   ASSERT_EQ(
       Status(),
       HasCell(table, column_family_name, row_key, column_qualifier,
@@ -1327,7 +1198,7 @@ TEST_P(TransactionRollback, AddToCellTestSum) {
 
   // Try and add 200
   mutable_input->set_int_value(200);
-  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
   ASSERT_EQ(
       Status(),
       HasCell(table, column_family_name, row_key, column_qualifier,
@@ -1336,7 +1207,7 @@ TEST_P(TransactionRollback, AddToCellTestSum) {
 
   // Try and subtract 50
   mutable_input->set_int_value(-50);
-  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
   ASSERT_EQ(
       Status(),
       HasCell(table, column_family_name, row_key, column_qualifier,
@@ -1345,7 +1216,7 @@ TEST_P(TransactionRollback, AddToCellTestSum) {
 }
 
 // Test basic functionality of AddToCell Max aggregation.
-TEST_P(TransactionRollback, AddToCellTestMax) {
+TEST(TransactionRollback, AddToCellTestMax) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
@@ -1353,12 +1224,10 @@ TEST_P(TransactionRollback, AddToCellTestMax) {
   auto const* const column_qualifier = "column_qualifier";
   auto const timestamp_micros = 1000;
 
-  auto maybe_table = CreateTable(
-      CreateSchema(table_name,
-                   {{column_family_name,
-                     MakeBEAggregateCFProto(
-                         google::bigtable::admin::v2::Type::Aggregate::kMax)}}),
-      GetParam());
+  auto maybe_table = CreateTable(CreateSchema(
+      table_name, {{column_family_name,
+                    MakeBEAggregateCFProto(
+                        google::bigtable::admin::v2::Type::Aggregate::kMax)}}));
   ASSERT_STATUS_OK(maybe_table);
 
   auto table = maybe_table.value();
@@ -1379,7 +1248,7 @@ TEST_P(TransactionRollback, AddToCellTestMax) {
   auto* mutable_input = add_to_cell_mutation->mutable_input();
   mutable_input->set_int_value(100);
 
-  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
   ASSERT_EQ(
       Status(),
       HasCell(table, column_family_name, row_key, column_qualifier,
@@ -1387,7 +1256,7 @@ TEST_P(TransactionRollback, AddToCellTestMax) {
               google::cloud::internal::EncodeBigEndian<std::int64_t>(100)));
 
   mutable_input->set_int_value(200);
-  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
   ASSERT_EQ(
       Status(),
       HasCell(table, column_family_name, row_key, column_qualifier,
@@ -1396,7 +1265,7 @@ TEST_P(TransactionRollback, AddToCellTestMax) {
 }
 
 // Test basic functionality of AddToCell Min aggregation.
-TEST_P(TransactionRollback, AddToCellTestMin) {
+TEST(TransactionRollback, AddToCellTestMin) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
@@ -1404,12 +1273,10 @@ TEST_P(TransactionRollback, AddToCellTestMin) {
   auto const* const column_qualifier = "column_qualifier";
   auto const timestamp_micros = 1000;
 
-  auto maybe_table = CreateTable(
-      CreateSchema(table_name,
-                   {{column_family_name,
-                     MakeBEAggregateCFProto(
-                         google::bigtable::admin::v2::Type::Aggregate::kMin)}}),
-      GetParam());
+  auto maybe_table = CreateTable(CreateSchema(
+      table_name, {{column_family_name,
+                    MakeBEAggregateCFProto(
+                        google::bigtable::admin::v2::Type::Aggregate::kMin)}}));
   ASSERT_STATUS_OK(maybe_table);
 
   auto table = maybe_table.value();
@@ -1430,7 +1297,7 @@ TEST_P(TransactionRollback, AddToCellTestMin) {
   auto* mutable_input = add_to_cell_mutation->mutable_input();
   mutable_input->set_int_value(100);
 
-  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
   ASSERT_EQ(
       Status(),
       HasCell(table, column_family_name, row_key, column_qualifier,
@@ -1438,7 +1305,7 @@ TEST_P(TransactionRollback, AddToCellTestMin) {
               google::cloud::internal::EncodeBigEndian<std::int64_t>(100)));
 
   mutable_input->set_int_value(50);
-  ASSERT_EQ(true, table->MutateRow(mutation_request, kNoDeadline).ok());
+  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
   ASSERT_EQ(
       Status(),
       HasCell(table, column_family_name, row_key, column_qualifier,
@@ -1450,12 +1317,12 @@ TEST_P(TransactionRollback, AddToCellTestMin) {
 // and/or the column is unset (it should introduce new cells with the
 // timestamp of current system time and assume the missing values are
 // 0 or an empty string).
-TEST_P(ReadModifyWrite, Unsetcase) {
+TEST(ReadModifyWrite, Unsetcase) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto& table = maybe_table.value();
@@ -1483,7 +1350,7 @@ TEST_P(ReadModifyWrite, Unsetcase) {
       std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::system_clock::now().time_since_epoch());
 
-  auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
+  auto maybe_response = table->ReadModifyWriteRow(request);
   ASSERT_STATUS_OK(maybe_response);
 
   auto& response = maybe_response.value();
@@ -1536,12 +1403,12 @@ TEST_P(ReadModifyWrite, Unsetcase) {
 // should update the latest cell with a new value (and not create a
 // new cell). This also tests that the RPC chooses the latest cell to
 // update (and will catch bugs in cell ordering).
-TEST_P(ReadModifyWrite, SetAndNewerTimestampCase) {
+TEST(ReadModifyWrite, SetAndNewerTimestampCase) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto& table = maybe_table.value();
@@ -1593,7 +1460,7 @@ TEST_P(ReadModifyWrite, SetAndNewerTimestampCase) {
   google::bigtable::v2::ReadModifyWriteRowRequest request;
   ASSERT_TRUE(TextFormat::ParseFromString(kRMWText, &request));
 
-  auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
+  auto maybe_response = table->ReadModifyWriteRow(request);
   ASSERT_STATUS_OK(maybe_response);
 
   auto& response = maybe_response.value();
@@ -1636,12 +1503,12 @@ TEST_P(ReadModifyWrite, SetAndNewerTimestampCase) {
 // column has an older timestamp than system time. In particular, a
 // new cell with the current system time should be added to the cell
 // to contain the value after adding or appending.
-TEST_P(ReadModifyWrite, SetAndOlderTimestampCase) {
+TEST(ReadModifyWrite, SetAndOlderTimestampCase) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto& table = maybe_table.value();
@@ -1698,7 +1565,7 @@ TEST_P(ReadModifyWrite, SetAndOlderTimestampCase) {
           .count() *
       1000;
 
-  auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
+  auto maybe_response = table->ReadModifyWriteRow(request);
   ASSERT_STATUS_OK(maybe_response);
 
   auto& response = maybe_response.value();
@@ -1747,12 +1614,12 @@ TEST_P(ReadModifyWrite, SetAndOlderTimestampCase) {
 // column has a newer timestamp than system time, and we need to roll
 // back. In particular the changes to the latest cell should be rolled
 // back.
-TEST_P(ReadModifyWrite, RollbackNewerTimestamp) {
+TEST(ReadModifyWrite, RollbackNewerTimestamp) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto& table = maybe_table.value();
@@ -1799,7 +1666,7 @@ TEST_P(ReadModifyWrite, RollbackNewerTimestamp) {
   google::bigtable::v2::ReadModifyWriteRowRequest request;
   ASSERT_TRUE(TextFormat::ParseFromString(kRMWText, &request));
 
-  auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
+  auto maybe_response = table->ReadModifyWriteRow(request);
   ASSERT_EQ(false, maybe_response.ok());
 
   ASSERT_STATUS_OK(HasCell(table, "column_family", "0", "column_1",
@@ -1810,12 +1677,12 @@ TEST_P(ReadModifyWrite, RollbackNewerTimestamp) {
 // column has an older timestamp than system time, and we need to roll
 // back. In particular, the added cell should be deleted (no
 // additional cell should be available after the failed transaction).
-TEST_P(ReadModifyWrite, RollbackOlderTimestamp) {
+TEST(ReadModifyWrite, RollbackOlderTimestamp) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto& table = maybe_table.value();
@@ -1861,7 +1728,7 @@ TEST_P(ReadModifyWrite, RollbackOlderTimestamp) {
   google::bigtable::v2::ReadModifyWriteRowRequest request;
   ASSERT_TRUE(TextFormat::ParseFromString(kRMWText, &request));
 
-  auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
+  auto maybe_response = table->ReadModifyWriteRow(request);
   ASSERT_EQ(false, maybe_response.ok());
 
   ASSERT_STATUS_OK(
@@ -1881,12 +1748,12 @@ TEST_P(ReadModifyWrite, RollbackOlderTimestamp) {
   return request;
 }
 
-TEST_P(ReadModifyWrite, IncrementNonInt64Fails) {
+TEST(ReadModifyWrite, IncrementNonInt64Fails) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
   ASSERT_STATUS_OK(maybe_table);
   auto& table = maybe_table.value();
 
@@ -1903,7 +1770,7 @@ TEST_P(ReadModifyWrite, IncrementNonInt64Fails) {
     rule->set_column_qualifier("column_1");
     rule->set_increment_amount(1);
 
-    auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
+    auto maybe_response = table->ReadModifyWriteRow(request);
     EXPECT_EQ(StatusCode::kInvalidArgument, maybe_response.status().code())
         << "value size " << value.size();
 
@@ -1915,12 +1782,12 @@ TEST_P(ReadModifyWrite, IncrementNonInt64Fails) {
   }
 }
 
-TEST_P(ReadModifyWrite, IncrementOverflowWraps) {
+TEST(ReadModifyWrite, IncrementOverflowWraps) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
   ASSERT_STATUS_OK(maybe_table);
   auto& table = maybe_table.value();
 
@@ -1950,7 +1817,7 @@ TEST_P(ReadModifyWrite, IncrementOverflowWraps) {
 
     auto const expected = google::cloud::internal::EncodeBigEndian(c.expected);
 
-    auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
+    auto maybe_response = table->ReadModifyWriteRow(request);
     ASSERT_STATUS_OK(maybe_response);
     auto const& cells = maybe_response->row().families(0).columns(0).cells();
     ASSERT_EQ(1, cells.size()) << c.row_key;
@@ -1964,12 +1831,12 @@ TEST_P(ReadModifyWrite, IncrementOverflowWraps) {
   }
 }
 
-TEST_P(ReadModifyWrite, FailedRuleRollsBackEarlierRules) {
+TEST(ReadModifyWrite, FailedRuleRollsBackEarlierRules) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
   ASSERT_STATUS_OK(maybe_table);
   auto& table = maybe_table.value();
 
@@ -1988,7 +1855,7 @@ TEST_P(ReadModifyWrite, FailedRuleRollsBackEarlierRules) {
   failing_rule->set_column_qualifier("column_2");
   failing_rule->set_increment_amount(1);
 
-  auto maybe_response = table->ReadModifyWriteRow(request, kNoDeadline);
+  auto maybe_response = table->ReadModifyWriteRow(request);
   ASSERT_EQ(StatusCode::kInvalidArgument, maybe_response.status().code());
 
   ASSERT_THAT(HasColumn(table, "column_family", "0", "column_1"),
@@ -1997,12 +1864,12 @@ TEST_P(ReadModifyWrite, FailedRuleRollsBackEarlierRules) {
       HasCell(table, "column_family", "0", "column_2", 1000, "abc"));
 }
 
-TEST_P(ReadModifyWrite, IncrementColumnBeforeExistingColumn) {
+TEST(ReadModifyWrite, IncrementColumnBeforeExistingColumn) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
   ASSERT_STATUS_OK(maybe_table);
   auto& table = maybe_table.value();
 
@@ -2025,7 +1892,7 @@ TEST_P(ReadModifyWrite, IncrementColumnBeforeExistingColumn) {
   google::bigtable::v2::ReadModifyWriteRowRequest request;
   ASSERT_TRUE(TextFormat::ParseFromString(kRMWText, &request));
 
-  ASSERT_STATUS_OK(table->ReadModifyWriteRow(request, kNoDeadline));
+  ASSERT_STATUS_OK(table->ReadModifyWriteRow(request));
 
   auto maybe_column = GetColumn(table, "column_family", "0", "column_1");
   ASSERT_STATUS_OK(maybe_column);
@@ -2035,12 +1902,12 @@ TEST_P(ReadModifyWrite, IncrementColumnBeforeExistingColumn) {
   ASSERT_STATUS_OK(HasCell(table, "column_family", "0", "column_2", 1000, "x"));
 }
 
-TEST_P(ReadModifyWrite, AppendColumnBeforeExistingColumn) {
+TEST(ReadModifyWrite, AppendColumnBeforeExistingColumn) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
   ASSERT_STATUS_OK(maybe_table);
   auto& table = maybe_table.value();
 
@@ -2055,7 +1922,7 @@ TEST_P(ReadModifyWrite, AppendColumnBeforeExistingColumn) {
   rule->set_column_qualifier("column_1");
   rule->set_append_value("y");
 
-  ASSERT_STATUS_OK(table->ReadModifyWriteRow(request, kNoDeadline));
+  ASSERT_STATUS_OK(table->ReadModifyWriteRow(request));
 
   auto maybe_column = GetColumn(table, "column_family", "0", "column_1");
   ASSERT_STATUS_OK(maybe_column);
@@ -2064,12 +1931,12 @@ TEST_P(ReadModifyWrite, AppendColumnBeforeExistingColumn) {
   ASSERT_STATUS_OK(HasCell(table, "column_family", "0", "column_2", 1000, "x"));
 }
 
-TEST_P(ReadModifyWrite, IncrementRowBeforeExistingRow) {
+TEST(ReadModifyWrite, IncrementRowBeforeExistingRow) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
   ASSERT_STATUS_OK(maybe_table);
   auto& table = maybe_table.value();
 
@@ -2084,7 +1951,7 @@ TEST_P(ReadModifyWrite, IncrementRowBeforeExistingRow) {
   rule->set_column_qualifier("column_1");
   rule->set_increment_amount(5);
 
-  ASSERT_STATUS_OK(table->ReadModifyWriteRow(request, kNoDeadline));
+  ASSERT_STATUS_OK(table->ReadModifyWriteRow(request));
 
   auto maybe_column = GetColumn(table, "column_family", "0", "column_1");
   ASSERT_STATUS_OK(maybe_column);
@@ -2094,7 +1961,7 @@ TEST_P(ReadModifyWrite, IncrementRowBeforeExistingRow) {
   ASSERT_STATUS_OK(HasCell(table, "column_family", "1", "column_1", 1000, "x"));
 }
 
-TEST_P(MutationTimestampGranularity, NonMillisecondTimestampsRejected) {
+TEST(MutationTimestampGranularity, NonMillisecondTimestampsRejected) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
@@ -2103,14 +1970,12 @@ TEST_P(MutationTimestampGranularity, NonMillisecondTimestampsRejected) {
   auto const* const column_qualifier = "column_qualifier";
   auto const timestamp_micros = 1234;
 
-  auto maybe_table = CreateTable(
-      CreateSchema(
-          table_name,
-          {{plain_family, ::google::bigtable::admin::v2::ColumnFamily()},
-           {aggregate_family,
-            MakeBEAggregateCFProto(
-                google::bigtable::admin::v2::Type::Aggregate::kSum)}}),
-      GetParam());
+  auto maybe_table = CreateTable(CreateSchema(
+      table_name,
+      {{plain_family, ::google::bigtable::admin::v2::ColumnFamily()},
+       {aggregate_family,
+        MakeBEAggregateCFProto(
+            google::bigtable::admin::v2::Type::Aggregate::kSum)}}));
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
 
@@ -2127,23 +1992,21 @@ TEST_P(MutationTimestampGranularity, NonMillisecondTimestampsRejected) {
       ->mutable_add_to_cell()
       ->mutable_timestamp()
       ->set_raw_timestamp_micros(timestamp_micros);
-  EXPECT_THAT(table->MutateRow(add_to_cell_request, kNoDeadline),
+  EXPECT_THAT(table->MutateRow(add_to_cell_request),
               StatusIs(StatusCode::kInvalidArgument));
   EXPECT_FALSE(HasRow(table, aggregate_family, row_key).ok());
 }
 
-TEST_P(MutationTimestampGranularity, AddToCellInvalidTimestampsRejected) {
+TEST(MutationTimestampGranularity, AddToCellInvalidTimestampsRejected) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
   auto const* const aggregate_family = "aggregate";
   auto const* const column_qualifier = "column_qualifier";
 
-  auto maybe_table = CreateTable(
-      CreateSchema(table_name,
-                   {{aggregate_family,
-                     MakeBEAggregateCFProto(
-                         google::bigtable::admin::v2::Type::Aggregate::kSum)}}),
-      GetParam());
+  auto maybe_table = CreateTable(CreateSchema(
+      table_name, {{aggregate_family,
+                    MakeBEAggregateCFProto(
+                        google::bigtable::admin::v2::Type::Aggregate::kSum)}}));
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
 
@@ -2168,14 +2031,14 @@ TEST_P(MutationTimestampGranularity, AddToCellInvalidTimestampsRejected) {
                                     column_qualifier);
     *request.mutable_mutations(0)->mutable_add_to_cell()->mutable_timestamp() =
         timestamps[i];
-    EXPECT_THAT(table->MutateRow(request, kNoDeadline),
+    EXPECT_THAT(table->MutateRow(request),
                 StatusIs(StatusCode::kInvalidArgument));
     EXPECT_FALSE(HasRow(table, aggregate_family, row_key).ok());
   }
 }
 
-TEST_P(MutationTimestampGranularity,
-       DeleteFromColumnNonMillisecondRangeRejected) {
+TEST(MutationTimestampGranularity,
+     DeleteFromColumnNonMillisecondRangeRejected) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
@@ -2184,7 +2047,7 @@ TEST_P(MutationTimestampGranularity,
   auto const* const data = "test";
 
   std::vector<std::string> column_families = {column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
 
@@ -2201,7 +2064,7 @@ TEST_P(MutationTimestampGranularity,
                            1000, data));
 }
 
-TEST_P(MutationTimestampGranularity, DeleteFromColumnNegativeRangeRejected) {
+TEST(MutationTimestampGranularity, DeleteFromColumnNegativeRangeRejected) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
@@ -2210,7 +2073,7 @@ TEST_P(MutationTimestampGranularity, DeleteFromColumnNegativeRangeRejected) {
   auto const* const data = "test";
 
   std::vector<std::string> column_families = {column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
 
@@ -2227,8 +2090,7 @@ TEST_P(MutationTimestampGranularity, DeleteFromColumnNegativeRangeRejected) {
                            1000, data));
 }
 
-TEST_P(MutationTimestampGranularity,
-       InvalidTimestampRollsBackEarlierMutations) {
+TEST(MutationTimestampGranularity, InvalidTimestampRollsBackEarlierMutations) {
   auto const* const table_name =
       "mutation_projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
@@ -2237,7 +2099,7 @@ TEST_P(MutationTimestampGranularity,
   auto const* const data = "test";
 
   std::vector<std::string> column_families = {column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
 
@@ -2260,38 +2122,6 @@ TEST(PrepareTableSchema, InvalidGranularityRejected) {
 
   EXPECT_THAT(PrepareTableSchema(schema),
               StatusIs(StatusCode::kInvalidArgument));
-}
-
-TEST(PersistentMutationTimestamp, KeysAndStreamsUseMicroseconds) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
-  auto const* const row_key = "0";
-  auto const* const column_family_name = "test";
-  auto const* const column_qualifier = "test";
-
-  std::vector<std::string> column_families = {column_family_name};
-  std::filesystem::remove_all(TestDataDir());
-  auto maybe_table = CreateTable(table_name, column_families, true);
-  ASSERT_STATUS_OK(maybe_table);
-  auto table = maybe_table.value();
-
-  std::vector<SetCellParams> v{
-      {column_family_name, column_qualifier, 1000, "v"},
-  };
-  ASSERT_STATUS_OK(SetCells(table, table_name, row_key, v));
-
-  auto column =
-      GetPersistentColumn(table, column_family_name, row_key, column_qualifier);
-  ASSERT_STATUS_OK(column);
-  ASSERT_EQ(1, column->size());
-  EXPECT_EQ(std::chrono::microseconds(1000), column->begin()->first);
-
-  auto stream = table->GetUtilities()->CreateCellStream(
-      std::make_shared<StringRangeSet>(StringRangeSet::All()), absl::nullopt);
-  ASSERT_STATUS_OK(stream);
-  ASSERT_TRUE(stream->HasValue());
-  EXPECT_EQ(std::chrono::microseconds(1000), (*stream)->timestamp());
-  std::filesystem::remove_all(TestDataDir());
 }
 
 }  // namespace emulator

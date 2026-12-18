@@ -342,7 +342,7 @@ StatusOr<std::vector<RowKeySample>> SampleRowKeysByScanning(
 
   std::int64_t offset = 0;
 
-  bool wrote_a_sample;
+  bool wrote_a_sample = false;
 
   for (; sampled_stream; sampled_stream.Next(NextMode::kRow)) {
     offset += offset_delta;

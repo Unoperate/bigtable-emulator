@@ -28,15 +28,6 @@ namespace cloud {
 namespace bigtable {
 namespace emulator {
 
-struct BackendOptions {
-  /// Empty selects the in-memory backend.
-  std::string data_dir;
-  /// Ignored for now.
-  bool sync_writes = false;
-  /// Ignored for now.
-  bool compact_at_startup = false;
-};
-
 /// A table found in storage by Backend::Restore().
 struct RestoredTable {
   std::string name;
@@ -47,9 +38,6 @@ struct RestoredTable {
 /// Creates, restores and destroys table storage. Owned by Registry.
 class Backend {
  public:
-  /// In-memory if `options.data_dir` is empty, persistent otherwise.
-  static StatusOr<std::unique_ptr<Backend>> Create(
-      BackendOptions const& options);
   virtual ~Backend() = default;
 
   /// Opens the tables found in storage. Called once, at startup.

@@ -18,13 +18,10 @@
 #include "absl/synchronization/notification.h"
 #include "backend.h"
 #include "bigtable_limits.h"
-#include "test_util.h"
+#include "in_memory/in_memory_backend.h"
 #include <google/bigtable/admin/v2/bigtable_table_admin.pb.h>
 #include <google/bigtable/admin/v2/table.pb.h>
 #include <gtest/gtest.h>
-#include <filesystem>
-#include <functional>
-#include <iterator>
 #include <memory>
 #include <string>
 #include <thread>
@@ -88,9 +85,7 @@ class UncommittedCreateBackend : public Backend {
 class RegistryTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    auto backend = Backend::Create(BackendOptions{});
-    ASSERT_STATUS_OK(backend);
-    auto registry = Registry::Create(*std::move(backend));
+    auto registry = Registry::Create(std::make_unique<InMemoryBackend>());
     ASSERT_STATUS_OK(registry);
     registry_ = *std::move(registry);
   }
@@ -257,10 +252,8 @@ TEST_F(RegistryTest, ModifyColumnFamiliesCountsFamiliesAfterAllChanges) {
 TEST(RegistryCreationTest, FindTableBeingCreatedReturnsFailedPrecondition) {
   absl::Notification entered;
   absl::Notification release;
-  auto backend = Backend::Create(BackendOptions{});
-  ASSERT_STATUS_OK(backend);
-  auto registry = Registry::Create(
-      std::make_unique<PausingBackend>(*std::move(backend), entered, release));
+  auto registry = Registry::Create(std::make_unique<PausingBackend>(
+      std::make_unique<InMemoryBackend>(), entered, release));
   ASSERT_STATUS_OK(registry);
 
   Status create_status;
@@ -314,34 +307,6 @@ TEST(RegistryCreationTest, ListTablesExcludesTableWithFailedCommit) {
       kInstanceName, google::bigtable::admin::v2::Table::NAME_ONLY);
   ASSERT_STATUS_OK(tables);
   EXPECT_TRUE(tables->empty());
-}
-
-TEST(RegistryCreationTest, ConcurrentCreateTableOfOneNameCreatesOneTable) {
-  BackendOptions options;
-  options.data_dir = TestDataDir();
-  auto backend = Backend::Create(options);
-  ASSERT_STATUS_OK(backend);
-  auto registry = Registry::Create(*std::move(backend));
-  ASSERT_STATUS_OK(registry);
-
-  Status first;
-  Status second;
-  auto create = [&registry](Status& result) {
-    result = (*registry)
-                 ->CreateTable(kTableName, google::bigtable::admin::v2::Table())
-                 .status();
-  };
-  std::thread first_thread(create, std::ref(first));
-  std::thread second_thread(create, std::ref(second));
-  first_thread.join();
-  second_thread.join();
-
-  EXPECT_NE(first.ok(), second.ok());
-  EXPECT_THAT(first.ok() ? second : first,
-              StatusIs(StatusCode::kAlreadyExists));
-  EXPECT_EQ(1, std::distance(std::filesystem::directory_iterator(TestDataDir() +
-                                                                 "/tables"),
-                             std::filesystem::directory_iterator()));
 }
 
 }  // namespace

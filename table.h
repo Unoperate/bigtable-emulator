@@ -25,7 +25,6 @@
 #include <google/bigtable/v2/bigtable.pb.h>
 #include <google/bigtable/v2/data.pb.h>
 #include <google/protobuf/field_mask.pb.h>
-#include <grpcpp/server_context.h>
 #include <grpcpp/support/sync_stream.h>
 #include <atomic>
 #include <memory>
@@ -35,9 +34,6 @@ namespace google {
 namespace cloud {
 namespace bigtable {
 namespace emulator {
-
-class InMemoryRowTransaction;
-class PersistentRowTransaction;
 
 /// Validates a new table's schema and fills in defaults.
 Status PrepareTableSchema(google::bigtable::admin::v2::Table& schema);
@@ -69,26 +65,20 @@ class Table {
 
   // Data API.
   StatusOr<google::bigtable::v2::CheckAndMutateRowResponse> CheckAndMutateRow(
-      google::bigtable::v2::CheckAndMutateRowRequest const& request,
-      Deadline deadline);
+      google::bigtable::v2::CheckAndMutateRowRequest const& request);
 
-  Status MutateRow(google::bigtable::v2::MutateRowRequest const& request,
-                   Deadline deadline);
+  Status MutateRow(google::bigtable::v2::MutateRowRequest const& request);
 
   Status MutateRows(
       google::bigtable::v2::MutateRowsRequest const& request,
-      grpc::ServerWriter<google::bigtable::v2::MutateRowsResponse>* writer,
-      Deadline deadline);
+      grpc::ServerWriter<google::bigtable::v2::MutateRowsResponse>* writer);
 
-  /// `context` is ignored for now.
   Status ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
-                  RowStreamer& row_streamer,
-                  grpc::ServerContext const& context) const;
+                  RowStreamer& row_streamer) const;
 
   StatusOr<::google::bigtable::v2::ReadModifyWriteRowResponse>
   ReadModifyWriteRow(
-      google::bigtable::v2::ReadModifyWriteRowRequest const& request,
-      Deadline deadline);
+      google::bigtable::v2::ReadModifyWriteRowRequest const& request);
 
   Status SampleRowKeys(
       grpc::ServerWriter<google::bigtable::v2::SampleRowKeysResponse>* writer)
@@ -107,10 +97,6 @@ class Table {
   ~Table() = default;
 
  private:
-  friend class RowTransaction;
-  friend class InMemoryRowTransaction;
-  friend class PersistentRowTransaction;
-
   /// NOT_FOUND after Delete() or Close(); UNAVAILABLE once the table is
   /// unavailable. Call with `mu_` held.
   StatusOr<emulator::DataOperations*> DataOperations() const;
@@ -121,8 +107,7 @@ class Table {
   Status DoMutationsWithPossibleRollback(
       std::string const& row_key,
       google::protobuf::RepeatedPtrField<google::bigtable::v2::Mutation> const&
-          mutations,
-      Deadline deadline);
+          mutations);
 
   std::string const name_;
   bool const concurrent_data_operations_;

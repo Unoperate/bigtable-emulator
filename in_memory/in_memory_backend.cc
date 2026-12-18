@@ -109,8 +109,7 @@ StatusOr<std::unique_ptr<TableOperations>> InMemoryTableOperations::Create(
 }
 
 StatusOr<std::unique_ptr<RowTransaction>>
-InMemoryTableOperations::NewRowTransaction(std::string const& row_key,
-                                           Deadline /*deadline*/) {
+InMemoryTableOperations::NewRowTransaction(std::string const& row_key) {
   return std::unique_ptr<RowTransaction>(
       std::make_unique<InMemoryRowTransaction>(*this, row_key));
 }

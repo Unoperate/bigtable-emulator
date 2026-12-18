@@ -17,7 +17,6 @@
 
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
-#include "backend.h"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -40,7 +39,7 @@ class EmulatorServer {
 };
 
 StatusOr<std::unique_ptr<EmulatorServer>> CreateDefaultEmulatorServer(
-    std::string const& host, std::uint16_t port, BackendOptions const& options);
+    std::string const& host, std::uint16_t port);
 
 }  // namespace emulator
 }  // namespace bigtable

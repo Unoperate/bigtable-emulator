@@ -1,7 +1,6 @@
-# Single node Emulator for Google Bigtable
+# Single node, Memory Only Emulator for Google Bigtable
 
-This is a single-node emulator for Google's Bigtable. It keeps the tables in
-memory, or on disk when started with a data directory provided.
+This is a single-node, non-persistent emulator for Google's Bigtable.
 
 It should pass all the integration tests in Google's C++ client
 repository (google-cloud-cpp), except those that must run against
@@ -39,7 +38,7 @@ bazel build --config clang-tidy //...
 ## Running the Emulator
 
 ```shell
-bigtable-emulator -p <port> [--data_dir=<dir>]
+bigtable-emulator -p <port>
 ```
 
 ## Development

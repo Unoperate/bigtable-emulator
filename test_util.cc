@@ -1,17 +1,12 @@
 #include "test_util.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
-#include "backend.h"
 #include "in_memory/in_memory_backend.h"
 #include "in_memory/in_memory_column_family.h"
-#include "persistent/key_coder.h"
-#include "persistent/persistent_backend.h"
-#include "persistent/persistent_column_family.h"
 #include "table.h"
 #include <google/bigtable/admin/v2/table.pb.h>
 #include <google/bigtable/v2/bigtable.pb.h>
 #include <gtest/gtest.h>
-#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -22,66 +17,29 @@ namespace bigtable {
 namespace emulator {
 
 StatusOr<std::shared_ptr<Table>> CreateTable(
-    std::string const& table_name, std::vector<std::string>& column_families,
-    bool should_persist) {
+    std::string const& table_name, std::vector<std::string>& column_families) {
   ::google::bigtable::admin::v2::Table schema;
   schema.set_name(table_name);
   for (auto& column_family_name : column_families) {
     (*schema.mutable_column_families())[column_family_name] =
         ::google::bigtable::admin::v2::ColumnFamily();
   }
-  return CreateTable(std::move(schema), should_persist);
-}
-
-std::string TestDataDir() {
-  auto const* info = ::testing::UnitTest::GetInstance()->current_test_info();
-  return std::filesystem::path(::testing::TempDir()) /
-         (std::string(info->test_suite_name()) + "_" + info->name());
+  return CreateTable(std::move(schema));
 }
 
 StatusOr<std::shared_ptr<Table>> CreateTable(
-    ::google::bigtable::admin::v2::Table schema, bool should_persist) {
+    ::google::bigtable::admin::v2::Table schema) {
   auto status = PrepareTableSchema(schema);
   if (!status.ok()) {
     return status;
   }
-  BackendOptions options;
-  if (should_persist) {
-    options.data_dir = TestDataDir();
-  }
-  auto maybe_backend = Backend::Create(options);
-  if (!maybe_backend) {
-    return maybe_backend.status();
-  }
-  auto maybe_operations = (*maybe_backend)->CreateTable(schema);
+  auto maybe_operations = InMemoryBackend().CreateTable(schema);
   if (!maybe_operations) {
     return maybe_operations.status();
   }
   auto name = schema.name();
   return std::make_shared<Table>(std::move(name), std::move(schema),
                                  *std::move(maybe_operations));
-}
-
-StatusOr<std::shared_ptr<Table>> LoadTable(std::string const& table_name) {
-  BackendOptions options;
-  options.data_dir = TestDataDir();
-  auto maybe_backend = PersistentBackend::Open(options);
-  if (!maybe_backend) {
-    return maybe_backend.status();
-  }
-  auto maybe_restored = (*maybe_backend)->Restore();
-  if (!maybe_restored) {
-    return maybe_restored.status();
-  }
-  for (auto& restored : *maybe_restored) {
-    if (restored.name == table_name) {
-      return std::make_shared<Table>(std::move(restored.name),
-                                     std::move(restored.schema),
-                                     std::move(restored.operations));
-    }
-  }
-  return NotFoundError("No such table",
-                       GCP_ERROR_INFO().WithMetadata("table_name", table_name));
 }
 
 Status SetCells(
@@ -101,7 +59,7 @@ Status SetCells(
     set_cell_mutation->set_value(m.data);
   }
 
-  return table->MutateRow(mutation_request, kNoDeadline);
+  return table->MutateRow(mutation_request);
 }
 
 ::google::bigtable::admin::v2::Table CreateSchema(
@@ -145,13 +103,10 @@ Status SetCells(
   return request;
 }
 
-namespace {
-
-Status HasInMemoryCell(
-    std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-    std::string const& column_family, std::string const& row_key,
-    std::string const& column_qualifier, int64_t timestamp_micros,
-    std::string const& value) {
+Status HasCell(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
+               std::string const& column_family, std::string const& row_key,
+               std::string const& column_qualifier, int64_t timestamp_micros,
+               std::string const& value) {
   auto* utilities =
       static_cast<InMemoryTableOperations*>(table->GetUtilities());
   auto column_family_it = utilities->find(column_family);
@@ -199,9 +154,8 @@ Status HasInMemoryCell(
   return Status();
 }
 
-Status HasInMemoryRow(
-    std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-    std::string const& column_family, std::string const& row_key) {
+Status HasRow(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
+              std::string const& column_family, std::string const& row_key) {
   auto* utilities =
       static_cast<InMemoryTableOperations*>(table->GetUtilities());
   auto column_family_it = utilities->find(column_family);
@@ -222,101 +176,6 @@ Status HasInMemoryRow(
   }
 
   return Status();
-}
-
-}  // namespace
-
-Status HasPersistentCell(
-    std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-    std::string const& column_family, std::string const& row_key,
-    std::string const& column_qualifier, int64_t timestamp_micros,
-    std::string const& value) {
-  auto* utilities =
-      static_cast<PersistentTableOperations*>(table->GetUtilities());
-  auto column_family_it = utilities->find(column_family);
-  if (column_family_it == utilities->end()) {
-    return NotFoundError(
-        "column family not found in table",
-        GCP_ERROR_INFO().WithMetadata("column family", column_family));
-  }
-
-  auto const& cf = std::static_pointer_cast<PersistentColumnFamily>(
-      column_family_it->second);
-
-  auto const encoded_key = KeyCoder::Encode(
-      row_key, column_qualifier, static_cast<uint64_t>(timestamp_micros));
-  auto iter = utilities->GetIterator(cf);
-  iter->Seek(encoded_key);
-  if (!iter->Valid() || iter->key() != encoded_key) {
-    return NotFoundError(
-        "cell not found",
-        GCP_ERROR_INFO()
-            .WithMetadata("row key", row_key)
-            .WithMetadata("column family", column_family)
-            .WithMetadata("column qualifier", column_qualifier)
-            .WithMetadata("timestamp",
-                          absl::StrFormat("%d", timestamp_micros)));
-  }
-  if (iter->value().ToString() != value) {
-    return NotFoundError("wrong value",
-                         GCP_ERROR_INFO()
-                             .WithMetadata("expected", value)
-                             .WithMetadata("found", iter->value().ToString()));
-  }
-
-  return Status();
-}
-
-Status HasPersistentRow(
-    std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-    std::string const& column_family, std::string const& row_key) {
-  auto* utilities =
-      static_cast<PersistentTableOperations*>(table->GetUtilities());
-  auto column_family_it = utilities->find(column_family);
-  if (column_family_it == utilities->end()) {
-    return NotFoundError(
-        "column family not found in table",
-        GCP_ERROR_INFO().WithMetadata("column family", column_family));
-  }
-
-  auto const& cf = std::static_pointer_cast<PersistentColumnFamily>(
-      column_family_it->second);
-  auto iter = utilities->GetIterator(cf);
-  std::string const row_prefix = KeyCoder::EscapedRowWithSeparator(row_key);
-  iter->Seek(row_prefix);
-  if (!iter->Valid() || !iter->key().starts_with(row_prefix)) {
-    return NotFoundError("row key not found in column family",
-                         GCP_ERROR_INFO()
-                             .WithMetadata("row key", row_key)
-                             .WithMetadata("column family", column_family));
-  }
-
-  return Status();
-}
-
-bool IsPersistent(Table& table) {
-  return dynamic_cast<PersistentTableOperations*>(table.GetUtilities()) !=
-         nullptr;
-}
-
-Status HasCell(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-               std::string const& column_family, std::string const& row_key,
-               std::string const& column_qualifier, int64_t timestamp_micros,
-               std::string const& value) {
-  if (IsPersistent(*table)) {
-    return HasPersistentCell(table, column_family, row_key, column_qualifier,
-                             timestamp_micros, value);
-  }
-  return HasInMemoryCell(table, column_family, row_key, column_qualifier,
-                         timestamp_micros, value);
-}
-
-Status HasRow(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-              std::string const& column_family, std::string const& row_key) {
-  if (IsPersistent(*table)) {
-    return HasPersistentRow(table, column_family, row_key);
-  }
-  return HasInMemoryRow(table, column_family, row_key);
 }
 
 }  // namespace emulator

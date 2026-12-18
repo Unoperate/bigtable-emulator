@@ -10,7 +10,6 @@
 #include <google/bigtable/v2/data.pb.h>
 #include <gtest/gtest.h>
 #include <cstdint>
-#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -20,22 +19,7 @@ namespace cloud {
 namespace bigtable {
 namespace emulator {
 
-std::string BackendName(::testing::TestParamInfo<bool> const& info) {
-  return info.param ? "Persistent" : "InMemory";
-}
-
-/// Runs each test on both backends; GetParam() is true for the persistent
-/// one.
-class ConditionalMutations : public ::testing::TestWithParam<bool> {
- protected:
-  void SetUp() override { std::filesystem::remove_all(TestDataDir()); }
-  void TearDown() override { std::filesystem::remove_all(TestDataDir()); }
-};
-
-INSTANTIATE_TEST_SUITE_P(Backends, ConditionalMutations, ::testing::Bool(),
-                         BackendName);
-
-TEST_P(ConditionalMutations, TestTrueMutations) {
+TEST(ConditionalMutations, TestTrueMutations) {
   auto const* const table_name =
       "conditional_projects/test/instances/test/tables/test";
   auto const* const column_family_name = "test_column_family";
@@ -46,7 +30,7 @@ TEST_P(ConditionalMutations, TestTrueMutations) {
   auto const* const false_mutation_value = "set by a false mutation";
 
   std::vector<std::string> column_families = {column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
@@ -86,8 +70,7 @@ TEST_P(ConditionalMutations, TestTrueMutations) {
   cond_mut_with_pass_all.mutable_false_mutations()->Assign(
       false_mutations.begin(), false_mutations.end());
 
-  auto status_or =
-      table->CheckAndMutateRow(cond_mut_with_pass_all, kNoDeadline);
+  auto status_or = table->CheckAndMutateRow(cond_mut_with_pass_all);
   ASSERT_STATUS_OK(status_or);
 
   // pass_all_filter means that true_mutation should have succeeded,
@@ -101,7 +84,7 @@ TEST_P(ConditionalMutations, TestTrueMutations) {
                        .ok());
 }
 
-TEST_P(ConditionalMutations, RejectInvalidRequest) {
+TEST(ConditionalMutations, RejectInvalidRequest) {
   auto const* const table_name =
       "conditional_projects/test/instances/test/tables/test";
   auto const* const column_family_name = "test_column_family";
@@ -112,7 +95,7 @@ TEST_P(ConditionalMutations, RejectInvalidRequest) {
   auto const* const false_mutation_value = "set by a false mutation";
 
   std::vector<std::string> column_families = {column_family_name};
-  auto maybe_table = CreateTable(table_name, column_families, GetParam());
+  auto maybe_table = CreateTable(table_name, column_families);
 
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
@@ -145,8 +128,7 @@ TEST_P(ConditionalMutations, RejectInvalidRequest) {
   cond_mutation_no_row_key.mutable_false_mutations()->Assign(
       false_mutations.begin(), false_mutations.end());
 
-  auto status_or =
-      table->CheckAndMutateRow(cond_mutation_no_row_key, kNoDeadline);
+  auto status_or = table->CheckAndMutateRow(cond_mutation_no_row_key);
   ASSERT_EQ(false, status_or.ok());
 
   // Will be configured so that both true_mutations and
@@ -154,9 +136,7 @@ TEST_P(ConditionalMutations, RejectInvalidRequest) {
   google::bigtable::v2::CheckAndMutateRowRequest cond_mutation_no_mutations;
   cond_mutation_no_mutations.set_row_key(row_key);
   cond_mutation_no_row_key.set_table_name(table_name);
-  ASSERT_EQ(
-      false,
-      table->CheckAndMutateRow(cond_mutation_no_mutations, kNoDeadline).ok());
+  ASSERT_EQ(false, table->CheckAndMutateRow(cond_mutation_no_mutations).ok());
 }
 
 }  // namespace emulator
