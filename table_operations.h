@@ -150,6 +150,9 @@ class TableOperations : public DataOperations, public AdminOperations {
 
   /// If false, Table takes its lock exclusively for data operations too.
   virtual bool AllowsConcurrentDataOperations() const = 0;
+
+  /// Closes the storage at shutdown, under the exclusive lock.
+  virtual Status Close() = 0;
 };
 
 template <class CF>

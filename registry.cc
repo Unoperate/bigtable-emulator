@@ -17,12 +17,12 @@
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/match.h"
+#include "absl/synchronization/mutex.h"
 #include "table.h"
 #include <google/bigtable/admin/v2/table.pb.h>
 #include <iostream>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <ostream>
 #include <string>
 #include <utility>
@@ -116,28 +116,42 @@ StatusOr<btadmin::Table> Registry::CreateTable(std::string const& table_name,
   if (!status.ok()) {
     return status;
   }
-  auto maybe_operations = backend_->CreateTable(schema);
-  if (!maybe_operations) {
-    return maybe_operations.status();
-  }
-  auto table = std::make_shared<Table>(table_name, std::move(schema),
-                                       *std::move(maybe_operations));
+
   {
-    std::lock_guard<std::mutex> lock(mu_);
-    if (!table_by_name_.emplace(table_name, table).second) {
+    absl::WriterMutexLock lock(&mu_);
+    if (shutting_down_) {
+      return UnavailableError("The emulator is shutting down.",
+                              GCP_ERROR_INFO());
+    }
+    if (table_by_name_.count(table_name) != 0) {
       return google::cloud::internal::AlreadyExistsError(
           "Table already exists.",
           GCP_ERROR_INFO().WithMetadata("table_name", table_name));
     }
+    table_by_name_.emplace(table_name, nullptr);
   }
-  return *table->Schema();
+
+  // The name is reserved, so the storage is created without the lock.
+  auto maybe_operations = backend_->CreateTable(schema);
+
+  absl::WriterMutexLock lock(&mu_);
+  auto it = table_by_name_.find(table_name);
+  if (!maybe_operations) {
+    if (maybe_operations.status().code() != StatusCode::kUnavailable) {
+      table_by_name_.erase(it);
+    }
+    return maybe_operations.status();
+  }
+  it->second = std::make_shared<Table>(table_name, std::move(schema),
+                                       *std::move(maybe_operations));
+  return *it->second->Schema();
 }
 
 StatusOr<std::vector<btadmin::Table>> Registry::ListTables(
-    std::string const& instance_name, btadmin::Table_View view) const {
+    std::string const& instance_name, btadmin::Table_View view) {
   std::map<std::string, std::shared_ptr<Table>> table_by_name_copy;
   {
-    std::lock_guard<std::mutex> lock(mu_);
+    absl::ReaderMutexLock lock(&mu_);
     table_by_name_copy = table_by_name_;
   }
   std::vector<btadmin::Table> res;
@@ -147,6 +161,9 @@ StatusOr<std::vector<btadmin::Table>> Registry::ListTables(
        name_and_table_it != table_by_name_copy.end() &&
        absl::StartsWith(name_and_table_it->first, prefix);
        ++name_and_table_it) {
+    if (!name_and_table_it->second) {
+      continue;  // still being created
+    }
     auto maybe_view =
         ApplyView(name_and_table_it->first, *name_and_table_it->second, view,
                   btadmin::Table::NAME_ONLY);
@@ -186,7 +203,7 @@ Status Registry::DeleteTable(std::string const& table_name) {
   }
 
   {
-    std::lock_guard<std::mutex> lock(mu_);
+    absl::WriterMutexLock lock(&mu_);
     auto it = table_by_name_.find(table_name);
     if (it != table_by_name_.end() && it->second == doomed) {
       table_by_name_.erase(it);
@@ -197,21 +214,96 @@ Status Registry::DeleteTable(std::string const& table_name) {
   return Status();
 }
 
-bool Registry::HasTable(std::string const& table_name) const {
-  std::lock_guard<std::mutex> lock(mu_);
-  return table_by_name_.find(table_name) != table_by_name_.end();
+Status Registry::UpdateTable(btadmin::Table const& table,
+                             google::protobuf::FieldMask const& mask) {
+  auto maybe_table = FindTable(table.name());
+  if (!maybe_table) {
+    return maybe_table.status();
+  }
+  return (*maybe_table)->Update(table, mask);
+}
+
+StatusOr<btadmin::Table> Registry::ModifyColumnFamilies(
+    btadmin::ModifyColumnFamiliesRequest const& request) {
+  auto maybe_table = FindTable(request.name());
+  if (!maybe_table) {
+    return maybe_table.status();
+  }
+  return (*maybe_table)->ModifyColumnFamilies(request);
+}
+
+Status Registry::DropRowRange(btadmin::DropRowRangeRequest const& request) {
+  auto maybe_table = FindTable(request.name());
+  if (!maybe_table) {
+    return maybe_table.status();
+  }
+  return (*maybe_table)->DropRowRange(request);
+}
+
+Status Registry::CheckTableExists(std::string const& table_name) {
+  auto maybe_table = FindTable(table_name);
+  if (!maybe_table) {
+    return maybe_table.status();
+  }
+  return (*maybe_table)->CheckAvailable();
 }
 
 StatusOr<std::shared_ptr<Table>> Registry::FindTable(
     std::string const& table_name) {
+  absl::ReaderMutexLock lock(&mu_);
+  if (shutting_down_) {
+    return UnavailableError("The emulator is shutting down.", GCP_ERROR_INFO());
+  }
+  auto it = table_by_name_.find(table_name);
+  if (it == table_by_name_.end()) {
+    return NotFoundError("No such table", GCP_ERROR_INFO().WithMetadata(
+                                              "table_name", table_name));
+  }
+  if (!it->second) {
+    return FailedPreconditionError(
+        "The table is being created.",
+        GCP_ERROR_INFO().WithMetadata("table_name", table_name));
+  }
+  return it->second;
+}
+
+Status Registry::Shutdown() {
+  std::map<std::string, std::shared_ptr<Table>> tables;
   {
-    std::lock_guard<std::mutex> lock(mu_);
-    auto it = table_by_name_.find(table_name);
-    if (it == table_by_name_.end()) {
-      return NotFoundError("No such table.", GCP_ERROR_INFO().WithMetadata(
-                                                 "table_name", table_name));
+    absl::WriterMutexLock lock(&mu_);
+    if (shutting_down_) {
+      return Status();
     }
-    return it->second;
+    shutting_down_ = true;
+    tables = table_by_name_;
+  }
+
+  backend_->StopBackgroundWork();
+
+  // TODO(prawilny): wait until no CreateTable is in flight (no null entries in
+  // table_by_name_) before shutting the backend down.
+  Status result;
+  for (auto& name_and_table : tables) {
+    if (!name_and_table.second) {
+      continue;
+    }
+    auto status = name_and_table.second->Close();
+    if (!status.ok() && result.ok()) {
+      result = std::move(status);
+    }
+  }
+
+  auto status = backend_->Shutdown();
+  if (!status.ok() && result.ok()) {
+    result = std::move(status);
+  }
+  return result;
+}
+
+Registry::~Registry() {
+  auto status = Shutdown();
+  if (!status.ok()) {
+    std::cerr << "Registry shutdown failed: " << status << "\n";
   }
 }
 

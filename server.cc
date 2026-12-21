@@ -34,6 +34,7 @@
 #include <grpcpp/server_builder.h>
 #include <grpcpp/support/status.h>
 #include <grpcpp/support/sync_stream.h>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -47,6 +48,9 @@ namespace emulator {
 
 namespace btproto = ::google::bigtable::v2;
 namespace btadmin = ::google::bigtable::admin::v2;
+
+/// How long Shutdown() waits for running requests.
+constexpr std::chrono::seconds kShutdownGracePeriod(5);
 
 class EmulatorService final : public btproto::Bigtable::Service {
  public:
@@ -210,12 +214,8 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
   grpc::Status UpdateTable(grpc::ServerContext* /* context */,
                            btadmin::UpdateTableRequest const* request,
                            google::longrunning::Operation* response) override {
-    auto maybe_table = registry_->FindTable(request->table().name());
-    if (!maybe_table) {
-      return ToGrpcStatus(maybe_table.status());
-    }
     auto status =
-        (*maybe_table)->Update(request->table(), request->update_mask());
+        registry_->UpdateTable(request->table(), request->update_mask());
     if (!status.ok()) {
       return ToGrpcStatus(status);
     }
@@ -243,11 +243,7 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
       grpc::ServerContext* /* context */,
       btadmin::ModifyColumnFamiliesRequest const* request,
       btadmin::Table* response) override {
-    auto maybe_table = registry_->FindTable(request->name());
-    if (!maybe_table) {
-      return ToGrpcStatus(maybe_table.status());
-    }
-    auto maybe_table_res = (*maybe_table)->ModifyColumnFamilies(*request);
+    auto maybe_table_res = registry_->ModifyColumnFamilies(*request);
     if (!maybe_table_res) {
       return ToGrpcStatus(maybe_table_res.status());
     }
@@ -259,12 +255,7 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
   grpc::Status DropRowRange(grpc::ServerContext* /* context */,
                             btadmin::DropRowRangeRequest const* request,
                             google::protobuf::Empty* /* response */) override {
-    auto maybe_table = registry_->FindTable(request->name());
-    if (!maybe_table) {
-      return ToGrpcStatus(maybe_table.status());
-    }
-
-    auto status = (*maybe_table)->DropRowRange(*request);
+    auto status = registry_->DropRowRange(*request);
     if (!status.ok()) {
       return ToGrpcStatus(status);
     }
@@ -276,10 +267,9 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
       grpc::ServerContext* /* context */,
       btadmin::GenerateConsistencyTokenRequest const* request,
       btadmin::GenerateConsistencyTokenResponse* response) override {
-    if (!registry_->HasTable(request->name())) {
-      return ToGrpcStatus(NotFoundError(
-          "Table does not exist.",
-          GCP_ERROR_INFO().WithMetadata("table_name", request->name())));
+    auto status = registry_->CheckTableExists(request->name());
+    if (!status.ok()) {
+      return ToGrpcStatus(status);
     }
     response->set_consistency_token("some fake token");
     return grpc::Status::OK;
@@ -289,10 +279,9 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
       grpc::ServerContext* /* context */,
       btadmin::CheckConsistencyRequest const* request,
       btadmin::CheckConsistencyResponse* response) override {
-    if (!registry_->HasTable(request->name())) {
-      return ToGrpcStatus(NotFoundError(
-          "Table does not exist.",
-          GCP_ERROR_INFO().WithMetadata("table_name", request->name())));
+    auto status = registry_->CheckTableExists(request->name());
+    if (!status.ok()) {
+      return ToGrpcStatus(status);
     }
     if (request->consistency_token() != "some fake token") {
       return ToGrpcStatus(NotFoundError(
@@ -342,7 +331,10 @@ class DefaultEmulatorServer : public EmulatorServer {
     server_ = builder_.BuildAndStart();
   }
   int bound_port() override { return bound_port_; }
-  void Shutdown() override { server_->Shutdown(); }
+  Status Shutdown() override {
+    server_->Shutdown(std::chrono::system_clock::now() + kShutdownGracePeriod);
+    return registry_->Shutdown();
+  }
   void Wait() override { server_->Wait(); }
 
  private:

@@ -103,6 +103,16 @@ std::shared_ptr<btadmin::Table const> Table::Schema() const {
   return std::atomic_load(&schema_);
 }
 
+Status Table::Close() {
+  absl::WriterMutexLock lock(&mu_);
+  if (!operations_) {
+    return Status();
+  }
+  auto status = operations_->Close();
+  operations_.reset();
+  return status;
+}
+
 // TODO(prawilny): add helpers that take the lock, get the operations and mark
 // the table unavailable, to remove the repeated status checks below.
 StatusOr<DataOperations*> Table::DataOperations() const {

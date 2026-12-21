@@ -53,6 +53,8 @@ class InMemoryBackend final : public Backend {
       google::bigtable::admin::v2::Table const& schema) override;
   /// Destroying `operations` frees the maps.
   void DestroyTable(std::unique_ptr<TableOperations> /*operations*/) override {}
+  void StopBackgroundWork() override {}
+  Status Shutdown() override { return Status(); }
 };
 
 struct RestoreValue {
@@ -117,6 +119,8 @@ class InMemoryTableOperations
   Status CommitDeletion() override { return Status(); }
 
   bool AllowsConcurrentDataOperations() const override { return false; }
+
+  Status Close() override { return Status(); }
 
  private:
   StatusOr<std::size_t> GetRowCountEstimate() const {

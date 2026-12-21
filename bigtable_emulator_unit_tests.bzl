@@ -20,6 +20,7 @@ bigtable_emulator_unit_tests = [
     "filtered_map_test.cc",
     "mutations_test.cc",
     "range_set_test.cc",
+    "registry_test.cc",
     "server_test.cc",
     "table_test.cc",
 ]
