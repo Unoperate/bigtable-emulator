@@ -15,10 +15,11 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_IN_MEMORY_IN_MEMORY_COLUMN_FAMILY_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_IN_MEMORY_IN_MEMORY_COLUMN_FAMILY_H
 
-#include "google/cloud/internal/big_endian.h"
+#include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/types/optional.h"
 #include "cell_view.h"
+#include "column_family.h"
 #include "filter.h"
 #include "filtered_map.h"
 #include "range_set.h"
@@ -37,11 +38,6 @@ namespace google {
 namespace cloud {
 namespace bigtable {
 namespace emulator {
-
-inline std::chrono::microseconds NowTruncatedToMillis() {
-  return std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::system_clock::now().time_since_epoch());
-}
 
 struct Cell {
   std::chrono::microseconds timestamp;
@@ -239,16 +235,7 @@ class ColumnFamilyRow {
   std::map<std::string, ColumnRow> columns_;
 };
 
-/**
- * Objects of this class hold contents of a column family indexed by rows.
- *
- * The users of this class may access individual rows via references to
- * `ColumnFamilyRow`.
- *
- * It is guaranteed that every returned `ColumnFamilyRow` contains at least one
- * `ColumnRow`.
- */
-class InMemoryColumnFamily {
+class InMemoryColumnFamily : public ColumnFamily {
  public:
   InMemoryColumnFamily() = default;
   // ConstructAggregateColumnFamily can be used to return an aggregate
@@ -388,100 +375,16 @@ class InMemoryColumnFamily {
   }
 
   void RemoveAllDataFromColumnFamily() { rows_.clear(); };
-  absl::optional<google::bigtable::admin::v2::Type> GetValueType() {
-    return value_type_;
-  };
+
+  bool RowKeyExists(std::string const& row_key) override {
+    return this->find(row_key) != this->end();
+  }
 
  private:
   std::map<std::string, ColumnFamilyRow> rows_;
-
-  // Support for aggregate and other complex types.
-  absl::optional<google::bigtable::admin::v2::Type> value_type_ = absl::nullopt;
-
-  static StatusOr<std::string> DefaultUpdateCell(
-      std::string const& /*existing_value*/, std::string&& new_value) {
-    return new_value;
-  };
-
-  static StatusOr<std::string> SumUpdateCellBEInt64(
-      std::string const& existing_value, std::string&& new_value) {
-    auto existing_value_int =
-        google::cloud::internal::DecodeBigEndian<std::int64_t>(existing_value);
-    if (!existing_value_int) {
-      return existing_value_int.status();
-    }
-
-    auto new_value_int =
-        google::cloud::internal::DecodeBigEndian<std::int64_t>(new_value);
-    if (!new_value_int) {
-      return new_value_int.status();
-    }
-
-    return google::cloud::internal::EncodeBigEndian(existing_value_int.value() +
-                                                    new_value_int.value());
-  };
-
-  static StatusOr<std::string> MaxUpdateCellBEInt64(
-      std::string const& existing_value, std::string&& new_value) {
-    auto existing_int =
-        google::cloud::internal::DecodeBigEndian<std::int64_t>(existing_value);
-    if (!existing_int) {
-      return existing_int.status();
-    }
-    auto new_int =
-        google::cloud::internal::DecodeBigEndian<std::int64_t>(new_value);
-    if (!new_int) {
-      return new_int.status();
-    }
-
-    if (existing_int.value() > new_int.value()) {
-      return existing_value;
-    }
-
-    return new_value;
-  };
-
-  static StatusOr<std::string> MinUpdateCellBEInt64(
-      std::string const& existing_value, std::string&& new_value) {
-    auto existing_int =
-        google::cloud::internal::DecodeBigEndian<std::int64_t>(existing_value);
-    if (!existing_int) {
-      return existing_int.status();
-    }
-    auto new_int =
-        google::cloud::internal::DecodeBigEndian<std::int64_t>(new_value);
-    if (!new_int) {
-      return new_int.status();
-    }
-
-    if (existing_int.value() < new_int.value()) {
-      return existing_value;
-    }
-
-    return new_value;
-  };
-
-  std::function<StatusOr<std::string>(std::string const&, std::string&&)>
-      update_cell_ = DefaultUpdateCell;
 };
 
-/**
- * A stream of cells which allows for filtering unwanted ones.
- *
- * In absence of any filters, objects of this class stream the contents of a
- * whole `InMemoryColumnFamily` just like true `Bigtable` would.
- *
- * The users can apply the following filters:
- * * row sets - to only stream cells for relevant rows
- * * row regexes - ditto
- * * column ranges - to only stream cells with given column qualifiers
- * * column regexes - ditto
- * * timestamp ranges - to only stream cells with timestamps in given ranges
- *
- * Objects of this class are not thread safe. Their users need to ensure that
- * underlying `InMemoryColumnFamily` object tree doesn't change.
- */
-class FilteredInMemoryColumnFamilyStream : public AbstractCellStreamImpl {
+class FilteredInMemoryColumnFamilyStream : public FilteredColumnFamilyStream {
  public:
   /**
    * Construct a new object.
@@ -496,15 +399,11 @@ class FilteredInMemoryColumnFamilyStream : public AbstractCellStreamImpl {
   FilteredInMemoryColumnFamilyStream(
       InMemoryColumnFamily const& column_family, std::string column_family_name,
       std::shared_ptr<StringRangeSet const> row_set);
-  bool ApplyFilter(InternalFilter const& internal_filter) override;
   bool HasValue() const override;
   CellView const& Value() const override;
   bool Next(NextMode mode) override;
-  std::string const& column_family_name() const { return column_family_name_; }
 
  private:
-  class FilterApply;
-
   void InitializeIfNeeded() const;
   /**
    * Adjust the internal iterators after `column_it_` advanced.
@@ -528,14 +427,6 @@ class FilteredInMemoryColumnFamilyStream : public AbstractCellStreamImpl {
    */
   bool PointToFirstCellAfterRowChange() const;
 
-  std::string column_family_name_;
-
-  std::shared_ptr<StringRangeSet const> row_ranges_;
-  std::vector<std::shared_ptr<re2::RE2 const>> row_regexes_;
-  mutable StringRangeSet column_ranges_;
-  std::vector<std::shared_ptr<re2::RE2 const>> column_regexes_;
-  mutable TimestampRangeSet timestamp_ranges_;
-
   RegexFiteredMapView<StringRangeFilteredMapView<InMemoryColumnFamily>> rows_;
   mutable absl::optional<
       RegexFiteredMapView<StringRangeFilteredMapView<ColumnFamilyRow>>>
@@ -556,7 +447,6 @@ class FilteredInMemoryColumnFamilyStream : public AbstractCellStreamImpl {
       TimestampRangeFilteredMapView<ColumnRow>::const_iterator>
       cell_it_;
   mutable absl::optional<CellView> cur_value_;
-  mutable bool initialized_{false};
 };
 
 }  // namespace emulator

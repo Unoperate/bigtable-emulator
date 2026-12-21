@@ -398,8 +398,7 @@ StatusOr<CellStream> Table::CreateCellStream(
     std::shared_ptr<StringRangeSet> range_set,
     absl::optional<google::bigtable::v2::RowFilter> maybe_row_filter) const {
   auto table_stream_ctor = [range_set = std::move(range_set), this] {
-    std::vector<std::unique_ptr<FilteredInMemoryColumnFamilyStream>>
-        per_cf_streams;
+    std::vector<std::unique_ptr<FilteredColumnFamilyStream>> per_cf_streams;
     per_cf_streams.reserve(column_families_.size());
     for (auto const& column_family : column_families_) {
       per_cf_streams.emplace_back(
