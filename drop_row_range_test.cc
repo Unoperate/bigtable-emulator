@@ -18,6 +18,7 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_format.h"
+#include "in_memory/in_memory_backend.h"
 #include "in_memory/in_memory_column_family.h"
 #include "table.h"
 #include <google/bigtable/admin/v2/bigtable_table_admin.pb.h>
@@ -94,8 +95,10 @@ Status HasCell(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
                std::string const& column_family, std::string const& row_key,
                std::string const& column_qualifier, int64_t timestamp_micros,
                std::string const& value) {
-  auto column_family_it = table->find(column_family);
-  if (column_family_it == table->end()) {
+  auto* utilities =
+      static_cast<InMemoryTableOperations*>(table->GetUtilities());
+  auto column_family_it = utilities->find(column_family);
+  if (column_family_it == utilities->end()) {
     return NotFoundError(
         "column family not found in table",
         GCP_ERROR_INFO().WithMetadata("column family", column_family));
@@ -142,8 +145,10 @@ Status HasCell(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
 StatusOr<bool> HasRow(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key) {
-  auto column_family_it = table->find(column_family);
-  if (column_family_it == table->end()) {
+  auto* utilities =
+      static_cast<InMemoryTableOperations*>(table->GetUtilities());
+  auto column_family_it = utilities->find(column_family);
+  if (column_family_it == utilities->end()) {
     return NotFoundError(
         "column family not found in table",
         GCP_ERROR_INFO().WithMetadata("column family", column_family));

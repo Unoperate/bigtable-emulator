@@ -75,7 +75,7 @@ class EmulatorService final : public btproto::Bigtable::Service {
 
     auto& table = maybe_table.value();
 
-    return ToGrpcStatus(table->SampleRowKeys(0.0001, writer));
+    return ToGrpcStatus(table->SampleRowKeys(writer));
   }
 
   grpc::Status MutateRow(grpc::ServerContext* /* context */,

@@ -17,17 +17,26 @@
 
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
+#include "absl/strings/match.h"
 #include "absl/types/optional.h"
 #include "absl/types/variant.h"
+#include "column_family.h"
+#include "filter.h"
 #include "in_memory/in_memory_column_family.h"
-#include "table.h"
+#include "range_set.h"
 #include "table_operations.h"
+#include <google/bigtable/admin/v2/bigtable_table_admin.pb.h>
+#include <google/bigtable/admin/v2/table.pb.h>
 #include <google/bigtable/v2/bigtable.pb.h>
 #include <google/bigtable/v2/data.pb.h>
+#include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <map>
 #include <memory>
 #include <stack>
 #include <string>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -47,11 +56,72 @@ struct DeleteValue {
   std::chrono::microseconds timestamp;
 };
 
+class InMemoryTableOperations
+    : public TableOperationsBase<InMemoryColumnFamily> {
+ public:
+  static StatusOr<std::unique_ptr<TableOperations>> Create(
+      google::bigtable::admin::v2::Table const& schema);
+
+  StatusOr<std::unique_ptr<RowTransaction>> NewRowTransaction(
+      std::string const& row_key) override;
+
+  StatusOr<CellStream> CreateCellStream(
+      std::shared_ptr<StringRangeSet> range_set,
+      absl::optional<google::bigtable::v2::RowFilter>) const override;
+
+  StatusOr<std::vector<RowKeySample>> SampleRowKeys() override;
+
+  Status RemoveAllDataFromColumnFamilies() override {
+    for (auto& column_family : column_families_) {
+      column_family.second->RemoveAllDataFromColumnFamily();
+    }
+    return Status();
+  }
+
+  Status DropRowRange(std::string const& row_key_prefix) override {
+    for (auto& cf : column_families_) {
+      for (auto row_it = cf.second->lower_bound(row_key_prefix);
+           row_it != cf.second->end();) {
+        if (absl::StartsWith(row_it->first, row_key_prefix)) {
+          row_it = cf.second->erase(row_it);
+        } else {
+          break;
+        }
+      }
+    }
+    return Status();
+  }
+
+  StatusOr<google::bigtable::admin::v2::Table> ModifyColumnFamilies(
+      google::bigtable::admin::v2::ModifyColumnFamiliesRequest const& request,
+      google::bigtable::admin::v2::Table schema) override;
+
+  /// The schema lives in Table.
+  Status UpdateTable(
+      google::bigtable::admin::v2::Table const& /*new_schema*/) override {
+    return Status();
+  }
+
+  bool AllowsConcurrentDataOperations() const override { return false; }
+
+ private:
+  StatusOr<std::size_t> GetRowCountEstimate() const {
+    std::size_t row_count_estimate = 0;
+    for (auto const& cf : column_families_) {
+      row_count_estimate = std::max(cf.second->size(), row_count_estimate);
+    }
+
+    return row_count_estimate;
+  };
+};
+
+/// Reached only while the Table holds its lock, which outlives this object, so
+/// a reference to the operations is enough.
 class InMemoryRowTransaction : public RowTransaction {
  public:
-  explicit InMemoryRowTransaction(std::shared_ptr<Table> table,
+  explicit InMemoryRowTransaction(InMemoryTableOperations& utilities,
                                   std::string const& row_key)
-      : RowTransaction(row_key), table_(std::move(table)) {}
+      : RowTransaction(row_key), utilities_(utilities) {}
 
   ~InMemoryRowTransaction() override {
     if (!committed_) {
@@ -93,7 +163,7 @@ class InMemoryRowTransaction : public RowTransaction {
 
  private:
   void Undo();
-  std::shared_ptr<Table> table_;
+  InMemoryTableOperations& utilities_;
   bool committed_ = false;
   std::stack<absl::variant<DeleteValue, RestoreValue>> undo_;
 };

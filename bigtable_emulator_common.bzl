@@ -43,6 +43,7 @@ bigtable_emulator_common_srcs = [
     "row_streamer.cc",
     "server.cc",
     "table.cc",
+    "table_operations.cc",
     "test_util.cc",
     "to_grpc_status.cc",
 ]
