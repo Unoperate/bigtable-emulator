@@ -15,6 +15,7 @@
 #include "table.h"
 #include "google/cloud/testing_util/chrono_literals.h"
 #include "filter.h"
+#include "filtered_table_stream.h"
 #include "in_memory/in_memory_column_family.h"
 #include "range_set.h"
 #include "re2/re2.h"
