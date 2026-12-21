@@ -51,6 +51,8 @@ class InMemoryBackend final : public Backend {
   }
   StatusOr<std::unique_ptr<TableOperations>> CreateTable(
       google::bigtable::admin::v2::Table const& schema) override;
+  /// Destroying `operations` frees the maps.
+  void DestroyTable(std::unique_ptr<TableOperations> /*operations*/) override {}
 };
 
 struct RestoreValue {
@@ -111,6 +113,8 @@ class InMemoryTableOperations
       google::bigtable::admin::v2::Table const& /*new_schema*/) override {
     return Status();
   }
+
+  Status CommitDeletion() override { return Status(); }
 
   bool AllowsConcurrentDataOperations() const override { return false; }
 

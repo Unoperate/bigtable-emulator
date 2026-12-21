@@ -66,23 +66,20 @@ StatusOr<btadmin::Table> ApplyView(std::string const& table_name,
     case btadmin::Table::SCHEMA_VIEW: {
       btadmin::Table res;
       res.set_name(table_name);
-      auto before_view = table.GetSchema();
-      *res.mutable_column_families() =
-          std::move(*before_view.mutable_column_families());
-      res.set_granularity(before_view.granularity());
+      auto before_view = table.Schema();
+      *res.mutable_column_families() = before_view->column_families();
+      res.set_granularity(before_view->granularity());
       return res;
     }
     case btadmin::Table::REPLICATION_VIEW:
     case btadmin::Table::ENCRYPTION_VIEW: {
       btadmin::Table res;
       res.set_name(table_name);
-      auto before_view = table.GetSchema();
-      *res.mutable_cluster_states() =
-          std::move(*before_view.mutable_cluster_states());
+      *res.mutable_cluster_states() = table.Schema()->cluster_states();
       return res;
     }
     case btadmin::Table::FULL:
-      return table.GetSchema();
+      return *table.Schema();
     default:
       return google::cloud::internal::UnimplementedError(
           "Unsupported view.",
@@ -133,7 +130,7 @@ StatusOr<btadmin::Table> Registry::CreateTable(std::string const& table_name,
           GCP_ERROR_INFO().WithMetadata("table_name", table_name));
     }
   }
-  return table->GetSchema();
+  return *table->Schema();
 }
 
 StatusOr<std::vector<btadmin::Table>> Registry::ListTables(
@@ -162,35 +159,41 @@ StatusOr<std::vector<btadmin::Table>> Registry::ListTables(
 }
 
 StatusOr<btadmin::Table> Registry::GetTable(std::string const& table_name,
-                                            btadmin::Table_View view) const {
-  std::shared_ptr<Table> found_table;
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    auto it = table_by_name_.find(table_name);
-    if (it == table_by_name_.end()) {
-      return NotFoundError("No such table.", GCP_ERROR_INFO().WithMetadata(
-                                                 "table_name", table_name));
-    }
-    found_table = it->second;
+                                            btadmin::Table_View view) {
+  auto maybe_table = FindTable(table_name);
+  if (!maybe_table) {
+    return maybe_table.status();
   }
-  return ApplyView(table_name, *found_table, view, btadmin::Table::SCHEMA_VIEW);
+  auto status = (*maybe_table)->CheckAvailable();
+  if (!status.ok()) {
+    return status;
+  }
+  return ApplyView(table_name, **maybe_table, view,
+                   btadmin::Table::SCHEMA_VIEW);
 }
 
 Status Registry::DeleteTable(std::string const& table_name) {
+  auto maybe_table = FindTable(table_name);
+  if (!maybe_table) {
+    return maybe_table.status();
+  }
+  auto& doomed = *maybe_table;
+
+  // Waits for the requests running on the table, then detaches its storage.
+  auto maybe_operations = doomed->Delete();
+  if (!maybe_operations) {
+    return maybe_operations.status();
+  }
+
   {
     std::lock_guard<std::mutex> lock(mu_);
     auto it = table_by_name_.find(table_name);
-    if (it == table_by_name_.end()) {
-      return NotFoundError("No such table.", GCP_ERROR_INFO().WithMetadata(
-                                                 "table_name", table_name));
+    if (it != table_by_name_.end() && it->second == doomed) {
+      table_by_name_.erase(it);
     }
-    if (it->second->IsDeleteProtected()) {
-      return FailedPreconditionError(
-          "The table has deletion protection.",
-          GCP_ERROR_INFO().WithMetadata("table_name", table_name));
-    }
-    table_by_name_.erase(it);
   }
+
+  backend_->DestroyTable(*std::move(maybe_operations));
   return Status();
 }
 

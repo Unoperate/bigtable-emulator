@@ -31,6 +31,7 @@
 #include <google/bigtable/v2/data.pb.h>
 #include <google/protobuf/field_mask.pb.h>
 #include <grpcpp/support/sync_stream.h>
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <map>
@@ -57,7 +58,12 @@ class Table {
 
   std::string const& name() const { return name_; }
 
-  google::bigtable::admin::v2::Table GetSchema() const;
+  /// Takes no table lock.
+  std::shared_ptr<google::bigtable::admin::v2::Table const> Schema() const;
+
+  Status CheckAvailable() const;
+  /// Until restart.
+  void MarkUnavailable();
 
   Status Update(google::bigtable::admin::v2::Table const& new_schema,
                 google::protobuf::FieldMask const& to_update);
@@ -65,10 +71,14 @@ class Table {
   StatusOr<google::bigtable::admin::v2::Table> ModifyColumnFamilies(
       google::bigtable::admin::v2::ModifyColumnFamiliesRequest const& request);
 
-  bool IsDeleteProtected() const;
+  /// Checks deletion protection, commits the deletion and detaches the
+  /// storage, which the caller hands to Backend::DestroyTable().
+  StatusOr<std::unique_ptr<TableOperations>> Delete();
 
+  // Data API.
   StatusOr<google::bigtable::v2::CheckAndMutateRowResponse> CheckAndMutateRow(
       google::bigtable::v2::CheckAndMutateRowRequest const& request);
+
   Status MutateRow(google::bigtable::v2::MutateRowRequest const& request);
 
   Status MutateRows(
@@ -93,8 +103,16 @@ class Table {
   // it by accident. For testing only
   TableOperations* GetUtilities() { return operations_.get(); }
 
+  ~Table() = default;
+
  private:
-  bool IsDeleteProtectedNoLock() const;
+  /// NOT_FOUND after Delete(); UNAVAILABLE once the table is
+  /// unavailable. Call with `mu_` held.
+  StatusOr<emulator::DataOperations*> DataOperations() const;
+  StatusOr<emulator::AdminOperations*> AdminOperations();
+
+  void PublishSchema(google::bigtable::admin::v2::Table new_schema);
+
   Status DoMutationsWithPossibleRollback(
       std::string const& row_key,
       google::protobuf::RepeatedPtrField<google::bigtable::v2::Mutation> const&
@@ -106,8 +124,12 @@ class Table {
   /// Data operations take it shared only if the backend allows concurrent
   /// data operations; admin operations take it exclusive.
   mutable absl::Mutex mu_;
+  /// Null after Delete().
   std::unique_ptr<TableOperations> operations_;
-  google::bigtable::admin::v2::Table schema_;
+  std::atomic<bool> unavailable_{false};
+
+  /// Access only via std::atomic_load and std::atomic_store.
+  std::shared_ptr<google::bigtable::admin::v2::Table const> schema_;
 };
 
 }  // namespace emulator

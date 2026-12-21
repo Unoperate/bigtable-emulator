@@ -136,6 +136,9 @@ class AdminOperations {
   /// delete_all_data_from_table.
   virtual Status RemoveAllDataFromColumnFamilies() = 0;
 
+  /// The point after which DeleteTable cannot be undone.
+  virtual Status CommitDeletion() = 0;
+
  protected:
   ~AdminOperations() = default;
 };
