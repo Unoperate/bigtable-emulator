@@ -35,8 +35,10 @@ std::string DumpColumnRow(ColumnRow const& col_row,
                           std::string const& prefix = "") {
   std::stringstream ss;
   for (auto const& cell : col_row) {
-    ss << prefix << "@" << cell.first.count() << "ms: " << cell.second
-       << std::endl;
+    ss << prefix << "@"
+       << std::chrono::duration_cast<std::chrono::milliseconds>(cell.first)
+              .count()
+       << "ms: " << cell.second << std::endl;
   }
   return ss.str();
 }
@@ -205,7 +207,10 @@ std::string DumpFilteredColumnFamilyStream(
   for (; stream.HasValue(); stream.Next(next_mode)) {
     auto const& cell = stream.Value();
     ss << cell.row_key() << " " << cell.column_family() << ":"
-       << cell.column_qualifier() << " @" << cell.timestamp().count()
+       << cell.column_qualifier() << " @"
+       << std::chrono::duration_cast<std::chrono::milliseconds>(
+              cell.timestamp())
+              .count()
        << "ms: " << cell.value() << std::endl;
   }
   return ss.str();

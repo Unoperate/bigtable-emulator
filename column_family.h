@@ -38,8 +38,13 @@ namespace cloud {
 namespace bigtable {
 namespace emulator {
 
+inline std::chrono::microseconds NowTruncatedToMillis() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::system_clock::now().time_since_epoch());
+}
+
 struct Cell {
-  std::chrono::milliseconds timestamp;
+  std::chrono::microseconds timestamp;
   std::string value;
 };
 
@@ -56,7 +61,7 @@ struct Cell {
 // ReadmodifyWriteCellResult will be used to create a DeleteValue for
 // the undo log.
 struct ReadModifyWriteCellResult {
-  std::chrono::milliseconds timestamp;
+  std::chrono::microseconds timestamp;
   std::string value;
   absl::optional<std::string> maybe_old_value;
 };
@@ -87,11 +92,11 @@ class ColumnRow {
    * @return no value if the timestamp had no value before, otherwise
    * the previous value of the timestamp.
    */
-  absl::optional<std::string> SetCell(std::chrono::milliseconds timestamp,
+  absl::optional<std::string> SetCell(std::chrono::microseconds timestamp,
                                       std::string const& value);
 
   StatusOr<absl::optional<std::string>> UpdateCell(
-      std::chrono::milliseconds timestamp, std::string& value,
+      std::chrono::microseconds timestamp, std::string& value,
       std::function<StatusOr<std::string>(std::string const&,
                                           std::string&&)> const& update_fn);
 
@@ -107,29 +112,29 @@ class ColumnRow {
   /**
    * Delete a cell with the given timestamp.
    *
-   * @param timestamp the std::chrono::milliseconds timestamp of the
+   * @param timestamp the std::chrono::microseconds timestamp of the
    *     cell to delete.
    *
    * @return Cell representing deleted cell, if there
    *     was a cell with that timestamp, otherwise absl::nullopt.
    */
-  absl::optional<Cell> DeleteTimeStamp(std::chrono::milliseconds timestamp);
+  absl::optional<Cell> DeleteTimeStamp(std::chrono::microseconds timestamp);
 
   bool HasCells() const { return !cells_.empty(); }
 
-  using const_iterator = std::map<std::chrono::milliseconds, std::string,
+  using const_iterator = std::map<std::chrono::microseconds, std::string,
                                   std::greater<>>::const_iterator;
 
   const_iterator begin() const { return cells_.begin(); }
   const_iterator end() const { return cells_.end(); }
-  const_iterator lower_bound(std::chrono::milliseconds timestamp) const {
+  const_iterator lower_bound(std::chrono::microseconds timestamp) const {
     return cells_.lower_bound(timestamp);
   }
-  const_iterator upper_bound(std::chrono::milliseconds timestamp) const {
+  const_iterator upper_bound(std::chrono::microseconds timestamp) const {
     return cells_.upper_bound(timestamp);
   }
 
-  const_iterator find(std::chrono::milliseconds const& timestamp) {
+  const_iterator find(std::chrono::microseconds const& timestamp) {
     return cells_.find(timestamp);
   }
 
@@ -137,7 +142,7 @@ class ColumnRow {
 
  private:
   // Note the order - the iterator return the freshest cells first.
-  std::map<std::chrono::milliseconds, std::string, std::greater<>> cells_;
+  std::map<std::chrono::microseconds, std::string, std::greater<>> cells_;
 };
 
 /**
@@ -173,11 +178,11 @@ class ColumnFamilyRow {
    *
    */
   absl::optional<std::string> SetCell(std::string const& column_qualifier,
-                                      std::chrono::milliseconds timestamp,
+                                      std::chrono::microseconds timestamp,
                                       std::string const& value);
 
   StatusOr<absl::optional<std::string>> UpdateCell(
-      std::string const& column_qualifier, std::chrono::milliseconds timestamp,
+      std::string const& column_qualifier, std::chrono::microseconds timestamp,
       std::string& value,
       std::function<StatusOr<std::string>(std::string const&,
                                           std::string&&)> const& update_fn);
@@ -199,14 +204,14 @@ class ColumnFamilyRow {
    *
    * @param column_qualifier the column from which to delete the cell.
    *
-   * @param timestamp the std::chrono::milliseconds timestamp of the
+   * @param timestamp the std::chrono::microseconds timestamp of the
    *     cell to delete.
    *
    * @return Cell representing deleted cell, if there was a cell with
    *     that timestamp in then given column,  otherwise absl::nullopt.
    */
   absl::optional<Cell> DeleteTimeStamp(std::string const& column_qualifier,
-                                       std::chrono::milliseconds timestamp);
+                                       std::chrono::microseconds timestamp);
 
   bool HasColumns() { return !columns_.empty(); }
   using const_iterator = std::map<std::string, ColumnRow>::const_iterator;
@@ -287,7 +292,7 @@ class ColumnFamily {
    */
   absl::optional<std::string> SetCell(std::string const& row_key,
                                       std::string const& column_qualifier,
-                                      std::chrono::milliseconds timestamp,
+                                      std::chrono::microseconds timestamp,
                                       std::string const& value);
 
   /**
@@ -302,7 +307,7 @@ class ColumnFamily {
    */
   StatusOr<absl::optional<std::string>> UpdateCell(
       std::string const& row_key, std::string const& column_qualifier,
-      std::chrono::milliseconds timestamp, std::string& value);
+      std::chrono::microseconds timestamp, std::string& value);
 
   /**
    * Delete the whole row from this column family.
@@ -343,7 +348,7 @@ class ColumnFamily {
    *
    * @param column_qualifier the column from which to delete the cell.
    *
-   * @param timestamp the std::chrono::milliseconds timestamp of the
+   * @param timestamp the std::chrono::microseconds timestamp of the
    *     cell to delete.
    *
    * @return Cell representing deleted cell, if there was a cell with
@@ -352,7 +357,7 @@ class ColumnFamily {
    */
   absl::optional<Cell> DeleteTimeStamp(std::string const& row_key,
                                        std::string const& column_qualifier,
-                                       std::chrono::milliseconds timestamp);
+                                       std::chrono::microseconds timestamp);
 
   const_iterator begin() const { return rows_.begin(); }
   iterator begin() { return rows_.begin(); }

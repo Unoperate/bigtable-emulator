@@ -642,7 +642,7 @@ class EmptyCellStreamImpl : public AbstractCellStreamImpl {
     assert(false);
     // The code below makes no sense but it should be dead. It's to silence
     // compiler warnings.
-    static CellView dummy{"row", "cf", "col", std::chrono::milliseconds(0),
+    static CellView dummy{"row", "cf", "col", std::chrono::microseconds(0),
                           "val"};
     return dummy;
   }
