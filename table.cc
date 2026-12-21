@@ -48,39 +48,6 @@ namespace emulator {
 namespace btadmin = ::google::bigtable::admin::v2;
 
 namespace {
-StatusOr<StringRangeSet> CreateStringRangeSet(
-    google::bigtable::v2::RowSet const& row_set) {
-  StringRangeSet res;
-  for (auto const& row_key : row_set.row_keys()) {
-    if (row_key.size() > kMaxRowLen) {
-      return InvalidArgumentError(
-          "The row_key in row_set is longer than 4KiB",
-          GCP_ERROR_INFO()
-              .WithMetadata("row_key size",
-                            absl::StrFormat("%zu", row_key.size()))
-              .WithMetadata("row_set", row_set.DebugString()));
-    }
-
-    if (row_key.empty()) {
-      return InvalidArgumentError(
-          "`row_key` empty",
-          GCP_ERROR_INFO().WithMetadata("row_set", row_set.DebugString()));
-    }
-    res.Sum(StringRangeSet::Range(row_key, false, row_key, false));
-  }
-  for (auto const& row_range : row_set.row_ranges()) {
-    auto maybe_range = StringRangeSet::Range::FromRowRange(row_range);
-    if (!maybe_range) {
-      return maybe_range.status();
-    }
-    if (maybe_range->IsEmpty()) {
-      continue;
-    }
-    res.Sum(*std::move(maybe_range));
-  }
-  return res;
-}
-
 /// Holds `mu` for a data operation, shared or exclusive.
 class DataLock {
  public:
@@ -196,44 +163,6 @@ Status PrepareTableSchema(btadmin::Table& schema) {
         GCP_ERROR_INFO().WithMetadata("schema", schema.DebugString()));
   }
   return ValidateSchema(schema);
-}
-
-Status Table::SampleRowKeys(
-    grpc::ServerWriter<google::bigtable::v2::SampleRowKeysResponse>* writer)
-    const {
-  /**
-   * For Persistent Table, SampleRowKeys creates several streams, each
-   * with its own snapshot, so they can see different versions of data. For
-   * simplicity let's just acquire the exclusive lock (on the assumption that
-   * SampleRowKeys won't be invoked often).
-   */
-  // TODO(prawilny): fix this.
-  absl::WriterMutexLock lock(&mu_);
-
-  auto maybe_operations = DataOperations();
-  if (!maybe_operations) {
-    return maybe_operations.status();
-  }
-  auto maybe_samples = (*maybe_operations)->SampleRowKeys();
-  if (!maybe_samples) {
-    return maybe_samples.status();
-  }
-  auto& samples = *maybe_samples;
-
-  for (std::size_t i = 0; i != samples.size(); ++i) {
-    google::bigtable::v2::SampleRowKeysResponse resp;
-    resp.set_row_key(std::move(samples[i].row_key));
-    resp.set_offset_bytes(samples[i].offset_bytes);
-    if (i + 1 == samples.size()) {
-      auto opts = grpc::WriteOptions();
-      opts.set_last_message();
-      writer->WriteLast(std::move(resp), opts);
-    } else {
-      writer->Write(std::move(resp));
-    }
-  }
-
-  return Status();
 }
 
 StatusOr<btadmin::Table> Table::ModifyColumnFamilies(
@@ -495,6 +424,39 @@ Status Table::DoMutationsWithPossibleRollback(
   return row_transaction->Commit();
 }
 
+StatusOr<StringRangeSet> CreateStringRangeSet(
+    google::bigtable::v2::RowSet const& row_set) {
+  StringRangeSet res;
+  for (auto const& row_key : row_set.row_keys()) {
+    if (row_key.size() > kMaxRowLen) {
+      return InvalidArgumentError(
+          "The row_key in row_set is longer than 4KiB",
+          GCP_ERROR_INFO()
+              .WithMetadata("row_key size",
+                            absl::StrFormat("%zu", row_key.size()))
+              .WithMetadata("row_set", row_set.DebugString()));
+    }
+
+    if (row_key.empty()) {
+      return InvalidArgumentError(
+          "`row_key` empty",
+          GCP_ERROR_INFO().WithMetadata("row_set", row_set.DebugString()));
+    }
+    res.Sum(StringRangeSet::Range(row_key, false, row_key, false));
+  }
+  for (auto const& row_range : row_set.row_ranges()) {
+    auto maybe_range = StringRangeSet::Range::FromRowRange(row_range);
+    if (!maybe_range) {
+      return maybe_range.status();
+    }
+    if (maybe_range->IsEmpty()) {
+      continue;
+    }
+    res.Sum(*std::move(maybe_range));
+  }
+  return res;
+}
+
 StatusOr<google::bigtable::v2::CheckAndMutateRowResponse>
 Table::CheckAndMutateRow(
     google::bigtable::v2::CheckAndMutateRowRequest const& request) {
@@ -644,6 +606,38 @@ StatusOr<std::unique_ptr<TableOperations>> Table::Delete() {
     return status;
   }
   return std::move(operations_);
+}
+
+Status Table::SampleRowKeys(
+    grpc::ServerWriter<google::bigtable::v2::SampleRowKeysResponse>* writer)
+    const {
+  // TODO(prawilny): fix this.
+  absl::WriterMutexLock lock(&mu_);
+
+  auto maybe_operations = DataOperations();
+  if (!maybe_operations) {
+    return maybe_operations.status();
+  }
+  auto maybe_samples = (*maybe_operations)->SampleRowKeys();
+  if (!maybe_samples) {
+    return maybe_samples.status();
+  }
+  auto& samples = *maybe_samples;
+
+  for (std::size_t i = 0; i != samples.size(); ++i) {
+    google::bigtable::v2::SampleRowKeysResponse resp;
+    resp.set_row_key(std::move(samples[i].row_key));
+    resp.set_offset_bytes(samples[i].offset_bytes);
+    if (i + 1 == samples.size()) {
+      auto opts = grpc::WriteOptions();
+      opts.set_last_message();
+      writer->WriteLast(std::move(resp), opts);
+    } else {
+      writer->Write(std::move(resp));
+    }
+  }
+
+  return Status();
 }
 
 Status Table::DropRowRange(

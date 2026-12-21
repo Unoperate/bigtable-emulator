@@ -75,8 +75,7 @@ StatusOr<bool> HasRowBool(
         GCP_ERROR_INFO().WithMetadata("column family", column_family));
   }
 
-  auto const& cf =
-      std::static_pointer_cast<InMemoryColumnFamily>(column_family_it->second);
+  auto const& cf = column_family_it->second;
   auto column_family_row_it = cf->find(row_key);
   if (column_family_row_it == cf->end()) {
     return false;

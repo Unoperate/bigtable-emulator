@@ -142,8 +142,7 @@ Status HasColumn(
         GCP_ERROR_INFO().WithMetadata("column family", column_family));
   }
 
-  auto const& cf =
-      std::static_pointer_cast<InMemoryColumnFamily>(column_family_it->second);
+  auto const& cf = column_family_it->second;
   auto column_family_row_it = cf->find(row_key);
   if (column_family_row_it == cf->end()) {
     return NotFoundError("row key not found in column family",
@@ -176,8 +175,7 @@ StatusOr<std::map<std::chrono::microseconds, std::string>> GetColumn(
         GCP_ERROR_INFO().WithMetadata("column family", column_family));
   }
 
-  auto const& cf =
-      std::static_pointer_cast<InMemoryColumnFamily>(column_family_it->second);
+  auto const& cf = column_family_it->second;
   auto column_family_row_it = cf->find(row_key);
   if (column_family_row_it == cf->end()) {
     return NotFoundError("row key not found in column family",
@@ -200,72 +198,6 @@ StatusOr<std::map<std::chrono::microseconds, std::string>> GetColumn(
   return ret;
 }
 
-StatusOr<google::bigtable::v2::Column> GetResponseColumn(
-    google::bigtable::v2::ReadModifyWriteRowResponse const& resp,
-    std::string const& row_key, int family_index, std::string const& qual) {
-  if (!resp.has_row()) {
-    return NotFoundError(
-        "response has no row",
-        GCP_ERROR_INFO().WithMetadata("response message", resp.DebugString()));
-  }
-
-  if (resp.row().key() != row_key) {
-    return InvalidArgumentError(
-        "row key does not match",
-        GCP_ERROR_INFO().WithMetadata(row_key, resp.row().key()));
-  }
-
-  if (family_index < 0) {
-    return InvalidArgumentError(
-        "supplied family index < 0",
-        GCP_ERROR_INFO().WithMetadata("family_index",
-                                      absl::StrFormat("%d", family_index)));
-  }
-
-  if (family_index > resp.row().families_size() - 1) {
-    return InvalidArgumentError(
-        "supplied family index is out of range",
-        GCP_ERROR_INFO().WithMetadata("family index",
-                                      absl::StrFormat("%d", family_index)));
-  }
-
-  // Check that column families and column qualifiers in the response
-  // are neither empty nor repeated.
-  std::set<std::string> families;
-  for (int i = 0; i < resp.row().families_size(); i++) {
-    auto ret = families.emplace(resp.row().families(i).name());
-    // The family name should not be empty and should not be
-    // repeated. Neither should the column qualifiers be empty or
-    // repeated.
-    if (ret.first->empty() || !ret.second) {
-      return InvalidArgumentError(
-          "empty or repeated family name",
-          GCP_ERROR_INFO().WithMetadata("ReadModifyWriteRowResponse",
-                                        resp.DebugString()));
-    }
-
-    std::set<std::string> column_qualifiers;
-    for (auto const& col : resp.row().families(i).columns()) {
-      auto ret = column_qualifiers.emplace(col.qualifier());
-      if (ret.first->empty() || !ret.second) {
-        return InvalidArgumentError(
-            "empty or repeated column qualifier",
-            GCP_ERROR_INFO().WithMetadata("ReadModifyWriteRowResponse",
-                                          resp.DebugString()));
-      }
-    }
-  }
-
-  for (auto const& col : resp.row().families(family_index).columns()) {
-    if (col.qualifier() == qual) {
-      return col;
-    }
-  }
-
-  return NotFoundError("column not found",
-                       GCP_ERROR_INFO().WithMetadata("qualifier", qual));
-}
-
 // Test that SetCell does the right thing when it receives a zero or
 // negative timestamp, and that the cell created can be correctly
 // deleted if rollback occurs.
@@ -283,8 +215,7 @@ TEST(TransactionRollback, ZeroOrNegativeTimestampHandling) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
@@ -318,7 +249,7 @@ TEST(TransactionRollback, ZeroOrNegativeTimestampHandling) {
   // Test that a mutation with timestamp 0 can be rolled back.
   v.clear();
   v = {{column_family_name, column_qualifier, 0, data},
-       {"non_existent_column_family_name_causes_tx_rollback", column_qualifier,
+       {"non_existent_column_family_name_causes_tx_rollbaclk", column_qualifier,
         1000, data}};
   auto const* const row_key_2 = "1";
   status = SetCells(table, table_name, row_key_2, v);
@@ -375,8 +306,7 @@ TEST(TransactionRollback, SetCellBasicFunction) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
@@ -409,8 +339,7 @@ TEST(TransactionRollback, TestRestoreValue) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   // The table will be set up with a schema with
   // valid_column_family_name and mutations with this column family
@@ -473,8 +402,7 @@ TEST(TransactionRollback, DeleteValue) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   // The table will be set up with a schema with
   // valid_column_family_name and mutations with this column family
@@ -529,8 +457,7 @@ TEST(TransactionRollback, DeleteColumn) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   // The table will be set up with a schema with
   // valid_column_family_name and mutations with this column family
@@ -579,8 +506,7 @@ TEST(TransactionRollback, DeleteRow) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   // The table will be set up with a schema with
   // valid_column_family_name and mutations with this column family
@@ -604,7 +530,7 @@ TEST(TransactionRollback, DeleteRow) {
   auto status = SetCells(table, table_name, row_key, v);
   ASSERT_NE(status.ok(),
             true);  // We expect the chain of mutations to
-  // fail altogether because the last one must fail.
+                    // fail altogether because the last one must fail.
 
   status = HasRow(table, valid_column_family_name, row_key);
   ASSERT_NE(status.ok(), true);
@@ -617,8 +543,7 @@ TEST(TransactionRollback, DeleteFromFamilyBasicFunction) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
@@ -667,8 +592,7 @@ TEST(TransactionRollback, DeleteFromFamilyRollback) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
@@ -735,8 +659,7 @@ TEST(TransactionRollback, DeleteFromColumnBasicFunction) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
@@ -770,12 +693,11 @@ TEST(TransactionRollback, DeleteFromColumnBasicFunction) {
   ASSERT_STATUS_OK(DeleteFromColumns(table, table_name, row_key, dv));
 
   status = HasColumn(table, column_family_name, row_key, column_qualifier);
-  ASSERT_NE(Status(), status);
+  ASSERT_EQ(false, status.ok());
 }
 
 TEST(TransactionRollback, DeleteFromColumnDoesntDeleteAcrossRows) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key_a = "a";
   auto const* const row_key_b = "b";
   auto const* const column_family_name = "test";
@@ -816,8 +738,7 @@ TEST(TransactionRollback, DeleteFromColumnDoesntDeleteAcrossRows) {
 }
 
 TEST(TransactionRollback, DeleteFromColumnWithoutTimeRange) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "a";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
@@ -851,8 +772,7 @@ TEST(TransactionRollback, DeleteFromColumnWithoutTimeRange) {
 }
 
 TEST(TransactionRollback, DeleteFromColumnWithUnspecifiedEndTimestamp) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "a";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
@@ -892,8 +812,7 @@ TEST(TransactionRollback, DeleteFromColumnWithUnspecifiedEndTimestamp) {
 }
 
 TEST(TransactionRollback, DeleteFromColumnOnlyDeletesTargetColumn) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* data = "test";
 
   std::vector<std::string> column_families = {"test", "other"};
@@ -922,8 +841,7 @@ TEST(TransactionRollback, DeleteFromColumnOnlyDeletesTargetColumn) {
 }
 
 TEST(TransactionRollback, DeleteFromColumnDeletesCellSetInSameRequest) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "a";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
@@ -954,8 +872,7 @@ TEST(TransactionRollback, DeleteFromColumnDeletesCellSetInSameRequest) {
 }
 
 TEST(TransactionRollback, DeleteFromColumnPartial) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "a";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
@@ -1005,8 +922,7 @@ TEST(TransactionRollback, DeleteFromColumnRollback) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
@@ -1065,8 +981,7 @@ TEST(TransactionRollback, DeleteFromRowBasicFunction) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   auto const* const column_family_name = "column_family_1";
   auto const* const column_qualifier = "column_qualifier";
@@ -1119,8 +1034,7 @@ TEST(TransactionRollback, AddToCellRejectsRequestsToNonAggregateColumnFamily) {
   ::google::bigtable::admin::v2::Table schema;
   ::google::bigtable::admin::v2::ColumnFamily column_family;
 
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   auto const* const column_family_name = "column_family_1";
   auto const* const column_qualifier = "column_qualifier";
@@ -1151,13 +1065,12 @@ TEST(TransactionRollback, AddToCellRejectsRequestsToNonAggregateColumnFamily) {
   // Should fail because `column_family' has not been provisioned for
   // aggregation. i.e. its value_type is not set all, in this case (it
   // would need to be set to `Aggregate'.
-  ASSERT_NE(Status(), table->MutateRow(mutation_request));
+  ASSERT_EQ(false, table->MutateRow(mutation_request).ok());
 }
 
 // Test basic functionality of AddToCell Sum aggregation.
 TEST(TransactionRollback, AddToCellTestSum) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   auto const* const column_family_name = "column_family_1";
   auto const* const column_qualifier = "column_qualifier";
@@ -1189,36 +1102,35 @@ TEST(TransactionRollback, AddToCellTestSum) {
   auto* mutable_input = add_to_cell_mutation->mutable_input();
   mutable_input->set_int_value(100);
 
-  ASSERT_EQ(Status(), table->MutateRow(mutation_request));
-  ASSERT_EQ(
-      Status(),
-      HasCell(table, column_family_name, row_key, column_qualifier,
-              timestamp_micros,
-              google::cloud::internal::EncodeBigEndian<std::int64_t>(100)));
+  ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
+  ASSERT_EQ(true,
+            HasCell(table, column_family_name, row_key, column_qualifier,
+                    timestamp_micros,
+                    google::cloud::internal::EncodeBigEndian<std::int64_t>(100))
+                .ok());
 
   // Try and add 200
   mutable_input->set_int_value(200);
   ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
-  ASSERT_EQ(
-      Status(),
-      HasCell(table, column_family_name, row_key, column_qualifier,
-              timestamp_micros,
-              google::cloud::internal::EncodeBigEndian<std::int64_t>(300)));
+  ASSERT_EQ(true,
+            HasCell(table, column_family_name, row_key, column_qualifier,
+                    timestamp_micros,
+                    google::cloud::internal::EncodeBigEndian<std::int64_t>(300))
+                .ok());
 
   // Try and subtract 50
   mutable_input->set_int_value(-50);
   ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
-  ASSERT_EQ(
-      Status(),
-      HasCell(table, column_family_name, row_key, column_qualifier,
-              timestamp_micros,
-              google::cloud::internal::EncodeBigEndian<std::int64_t>(250)));
+  ASSERT_EQ(true,
+            HasCell(table, column_family_name, row_key, column_qualifier,
+                    timestamp_micros,
+                    google::cloud::internal::EncodeBigEndian<std::int64_t>(250))
+                .ok());
 }
 
 // Test basic functionality of AddToCell Max aggregation.
 TEST(TransactionRollback, AddToCellTestMax) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   auto const* const column_family_name = "column_family_1";
   auto const* const column_qualifier = "column_qualifier";
@@ -1249,25 +1161,24 @@ TEST(TransactionRollback, AddToCellTestMax) {
   mutable_input->set_int_value(100);
 
   ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
-  ASSERT_EQ(
-      Status(),
-      HasCell(table, column_family_name, row_key, column_qualifier,
-              timestamp_micros,
-              google::cloud::internal::EncodeBigEndian<std::int64_t>(100)));
+  ASSERT_EQ(true,
+            HasCell(table, column_family_name, row_key, column_qualifier,
+                    timestamp_micros,
+                    google::cloud::internal::EncodeBigEndian<std::int64_t>(100))
+                .ok());
 
   mutable_input->set_int_value(200);
   ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
-  ASSERT_EQ(
-      Status(),
-      HasCell(table, column_family_name, row_key, column_qualifier,
-              timestamp_micros,
-              google::cloud::internal::EncodeBigEndian<std::int64_t>(200)));
+  ASSERT_EQ(true,
+            HasCell(table, column_family_name, row_key, column_qualifier,
+                    timestamp_micros,
+                    google::cloud::internal::EncodeBigEndian<std::int64_t>(200))
+                .ok());
 }
 
 // Test basic functionality of AddToCell Min aggregation.
 TEST(TransactionRollback, AddToCellTestMin) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   auto const* const column_family_name = "column_family_1";
   auto const* const column_qualifier = "column_qualifier";
@@ -1298,19 +1209,85 @@ TEST(TransactionRollback, AddToCellTestMin) {
   mutable_input->set_int_value(100);
 
   ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
-  ASSERT_EQ(
-      Status(),
-      HasCell(table, column_family_name, row_key, column_qualifier,
-              timestamp_micros,
-              google::cloud::internal::EncodeBigEndian<std::int64_t>(100)));
+  ASSERT_EQ(true,
+            HasCell(table, column_family_name, row_key, column_qualifier,
+                    timestamp_micros,
+                    google::cloud::internal::EncodeBigEndian<std::int64_t>(100))
+                .ok());
 
   mutable_input->set_int_value(50);
   ASSERT_EQ(true, table->MutateRow(mutation_request).ok());
-  ASSERT_EQ(
-      Status(),
-      HasCell(table, column_family_name, row_key, column_qualifier,
-              timestamp_micros,
-              google::cloud::internal::EncodeBigEndian<std::int64_t>(50)));
+  ASSERT_EQ(true,
+            HasCell(table, column_family_name, row_key, column_qualifier,
+                    timestamp_micros,
+                    google::cloud::internal::EncodeBigEndian<std::int64_t>(50))
+                .ok());
+}
+
+StatusOr<google::bigtable::v2::Column> GetColumn(
+    google::bigtable::v2::ReadModifyWriteRowResponse const& resp,
+    std::string const& row_key, int family_index, std::string const& qual) {
+  if (!resp.has_row()) {
+    return NotFoundError(
+        "response has no row",
+        GCP_ERROR_INFO().WithMetadata("response message", resp.DebugString()));
+  }
+
+  if (resp.row().key() != row_key) {
+    return InvalidArgumentError(
+        "row key does not match",
+        GCP_ERROR_INFO().WithMetadata(row_key, resp.row().key()));
+  }
+
+  if (family_index < 0) {
+    return InvalidArgumentError(
+        "supplied family index < 0",
+        GCP_ERROR_INFO().WithMetadata("family_index",
+                                      absl::StrFormat("%d", family_index)));
+  }
+
+  if (family_index > resp.row().families_size() - 1) {
+    return InvalidArgumentError(
+        "supplied family index is out of range",
+        GCP_ERROR_INFO().WithMetadata("family index",
+                                      absl::StrFormat("%d", family_index)));
+  }
+
+  // Check that column families and column qualifiers in the response
+  // are neither empty nor repeated.
+  std::set<std::string> families;
+  for (int i = 0; i < resp.row().families_size(); i++) {
+    auto ret = families.emplace(resp.row().families(i).name());
+    // The family name should not be empty and should not be
+    // repeated. Neither should the column qualifiers be empty or
+    // repeated.
+    if (ret.first->empty() || !ret.second) {
+      return InvalidArgumentError(
+          "empty or repeated family name",
+          GCP_ERROR_INFO().WithMetadata("ReadModifyWriteRowResponse",
+                                        resp.DebugString()));
+    }
+
+    std::set<std::string> column_qualifiers;
+    for (auto const& col : resp.row().families(i).columns()) {
+      auto ret = column_qualifiers.emplace(col.qualifier());
+      if (ret.first->empty() || !ret.second) {
+        return InvalidArgumentError(
+            "empty or repeated column qualifier",
+            GCP_ERROR_INFO().WithMetadata("ReadModifyWriteRowResponse",
+                                          resp.DebugString()));
+      }
+    }
+  }
+
+  for (auto const& col : resp.row().families(family_index).columns()) {
+    if (col.qualifier() == qual) {
+      return col;
+    }
+  }
+
+  return NotFoundError("column not found",
+                       GCP_ERROR_INFO().WithMetadata("qualifier", qual));
 }
 
 // Test that ReadModifyWrite does the correct thing when the row
@@ -1318,8 +1295,7 @@ TEST(TransactionRollback, AddToCellTestMin) {
 // timestamp of current system time and assume the missing values are
 // 0 or an empty string).
 TEST(ReadModifyWrite, Unsetcase) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
   auto maybe_table = CreateTable(table_name, column_families);
@@ -1328,7 +1304,7 @@ TEST(ReadModifyWrite, Unsetcase) {
   auto& table = maybe_table.value();
 
   auto constexpr kRMWText = R"pb(
-    table_name: "mutation_projects/test/instances/test/tables/test"
+    table_name: "projects/test/instances/test/tables/test"
     row_key: "0"
     rules:
     [ {
@@ -1359,7 +1335,7 @@ TEST(ReadModifyWrite, Unsetcase) {
   ASSERT_EQ(response.row().families(0).name(), "column_family");
   ASSERT_EQ(response.row().families(0).columns_size(), 2);
 
-  auto maybe_column = GetResponseColumn(response, "0", 0, "column_1");
+  auto maybe_column = GetColumn(response, "0", 0, "column_1");
   ASSERT_STATUS_OK(maybe_column);
   auto& col = maybe_column.value();
   ASSERT_EQ(col.cells_size(), 1);
@@ -1370,7 +1346,7 @@ TEST(ReadModifyWrite, Unsetcase) {
   ASSERT_EQ(col.cells(0).value(), ::google::cloud::internal::EncodeBigEndian(
                                       static_cast<std::int64_t>(1)));
 
-  auto maybe_column_2 = GetResponseColumn(response, "0", 0, "column_2");
+  auto maybe_column_2 = GetColumn(response, "0", 0, "column_2");
   ASSERT_STATUS_OK(maybe_column_2);
   col = maybe_column_2.value();
   ASSERT_EQ(col.cells_size(), 1);
@@ -1404,8 +1380,7 @@ TEST(ReadModifyWrite, Unsetcase) {
 // new cell). This also tests that the RPC chooses the latest cell to
 // update (and will catch bugs in cell ordering).
 TEST(ReadModifyWrite, SetAndNewerTimestampCase) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
   auto maybe_table = CreateTable(table_name, column_families);
@@ -1442,7 +1417,7 @@ TEST(ReadModifyWrite, SetAndNewerTimestampCase) {
   ASSERT_STATUS_OK(status);
 
   auto constexpr kRMWText = R"pb(
-    table_name: "mutation_projects/test/instances/test/tables/test"
+    table_name: "projects/test/instances/test/tables/test"
     row_key: "0"
     rules:
     [ {
@@ -1469,14 +1444,14 @@ TEST(ReadModifyWrite, SetAndNewerTimestampCase) {
   ASSERT_EQ(response.row().families(0).name(), "column_family");
   ASSERT_EQ(response.row().families(0).columns_size(), 2);
 
-  auto maybe_column = GetResponseColumn(response, "0", 0, "column_1");
+  auto maybe_column = GetColumn(response, "0", 0, "column_1");
   ASSERT_STATUS_OK(maybe_column);
   auto& col = maybe_column.value();
   ASSERT_EQ(col.cells_size(), 1);
   ASSERT_EQ(col.cells(0).timestamp_micros(), far_future_us_latest);
   ASSERT_EQ(col.cells(0).value(), "latest_with_suffix");
 
-  auto maybe_column_2 = GetResponseColumn(response, "0", 0, "column_2");
+  auto maybe_column_2 = GetColumn(response, "0", 0, "column_2");
   ASSERT_STATUS_OK(maybe_column_2);
   col = maybe_column_2.value();
   ASSERT_EQ(col.cells_size(), 1);
@@ -1504,8 +1479,7 @@ TEST(ReadModifyWrite, SetAndNewerTimestampCase) {
 // new cell with the current system time should be added to the cell
 // to contain the value after adding or appending.
 TEST(ReadModifyWrite, SetAndOlderTimestampCase) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
   auto maybe_table = CreateTable(table_name, column_families);
@@ -1541,7 +1515,7 @@ TEST(ReadModifyWrite, SetAndOlderTimestampCase) {
   ASSERT_STATUS_OK(status);
 
   auto constexpr kRMWText = R"pb(
-    table_name: "mutation_projects/test/instances/test/tables/test"
+    table_name: "projects/test/instances/test/tables/test"
     row_key: "0"
     rules:
     [ {
@@ -1574,14 +1548,14 @@ TEST(ReadModifyWrite, SetAndOlderTimestampCase) {
   ASSERT_EQ(response.row().families(0).name(), "column_family");
   ASSERT_EQ(response.row().families(0).columns_size(), 2);
 
-  auto maybe_column = GetResponseColumn(response, "0", 0, "column_1");
+  auto maybe_column = GetColumn(response, "0", 0, "column_1");
   ASSERT_STATUS_OK(maybe_column);
   auto& col = maybe_column.value();
   ASSERT_EQ(col.cells_size(), 1);
   ASSERT_GE(col.cells(0).timestamp_micros(), system_time_us_before);
   ASSERT_EQ(col.cells(0).value(), "old_with_suffix");
 
-  auto maybe_column_2 = GetResponseColumn(response, "0", 0, "column_2");
+  auto maybe_column_2 = GetColumn(response, "0", 0, "column_2");
   ASSERT_STATUS_OK(maybe_column_2);
   auto& integer_col = maybe_column_2.value();
   ASSERT_EQ(integer_col.cells_size(), 1);
@@ -1615,8 +1589,7 @@ TEST(ReadModifyWrite, SetAndOlderTimestampCase) {
 // back. In particular the changes to the latest cell should be rolled
 // back.
 TEST(ReadModifyWrite, RollbackNewerTimestamp) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
   auto maybe_table = CreateTable(table_name, column_families);
@@ -1648,7 +1621,7 @@ TEST(ReadModifyWrite, RollbackNewerTimestamp) {
   // refers to a column family that does not exist and should trigger
   // a rollback.
   auto constexpr kRMWText = R"pb(
-    table_name: "mutation_projects/test/instances/test/tables/test"
+    table_name: "projects/test/instances/test/tables/test"
     row_key: "0"
     rules:
     [ {
@@ -1674,12 +1647,11 @@ TEST(ReadModifyWrite, RollbackNewerTimestamp) {
 }
 
 // Test that the RPC does the right thing when the latest cell in the
-// column has an older timestamp than system time, and we need to roll
+// column has a older timestamp than system time, and we need to roll
 // back. In particular, the added cell should be deleted (no
 // additional cell should be available after the failed transaction).
 TEST(ReadModifyWrite, RollbackOlderTimestamp) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
   auto maybe_table = CreateTable(table_name, column_families);
@@ -1710,7 +1682,7 @@ TEST(ReadModifyWrite, RollbackOlderTimestamp) {
   // refers to a column family that does not exist and should trigger
   // a rollback.
   auto constexpr kRMWText = R"pb(
-    table_name: "mutation_projects/test/instances/test/tables/test"
+    table_name: "projects/test/instances/test/tables/test"
     row_key: "0"
     rules:
     [ {
@@ -1749,8 +1721,7 @@ TEST(ReadModifyWrite, RollbackOlderTimestamp) {
 }
 
 TEST(ReadModifyWrite, IncrementNonInt64Fails) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
   auto maybe_table = CreateTable(table_name, column_families);
@@ -1783,8 +1754,7 @@ TEST(ReadModifyWrite, IncrementNonInt64Fails) {
 }
 
 TEST(ReadModifyWrite, IncrementOverflowWraps) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
   auto maybe_table = CreateTable(table_name, column_families);
@@ -1832,8 +1802,7 @@ TEST(ReadModifyWrite, IncrementOverflowWraps) {
 }
 
 TEST(ReadModifyWrite, FailedRuleRollsBackEarlierRules) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
   auto maybe_table = CreateTable(table_name, column_families);
@@ -1865,8 +1834,7 @@ TEST(ReadModifyWrite, FailedRuleRollsBackEarlierRules) {
 }
 
 TEST(ReadModifyWrite, IncrementColumnBeforeExistingColumn) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
   auto maybe_table = CreateTable(table_name, column_families);
@@ -1879,7 +1847,7 @@ TEST(ReadModifyWrite, IncrementColumnBeforeExistingColumn) {
   ASSERT_STATUS_OK(SetCells(table, table_name, "0", p));
 
   auto constexpr kRMWText = R"pb(
-    table_name: "mutation_projects/test/instances/test/tables/test"
+    table_name: "projects/test/instances/test/tables/test"
     row_key: "0"
     rules:
     [ {
@@ -1903,8 +1871,7 @@ TEST(ReadModifyWrite, IncrementColumnBeforeExistingColumn) {
 }
 
 TEST(ReadModifyWrite, AppendColumnBeforeExistingColumn) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
   auto maybe_table = CreateTable(table_name, column_families);
@@ -1932,8 +1899,7 @@ TEST(ReadModifyWrite, AppendColumnBeforeExistingColumn) {
 }
 
 TEST(ReadModifyWrite, IncrementRowBeforeExistingRow) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
 
   std::vector<std::string> column_families = {"column_family"};
   auto maybe_table = CreateTable(table_name, column_families);
@@ -1962,8 +1928,7 @@ TEST(ReadModifyWrite, IncrementRowBeforeExistingRow) {
 }
 
 TEST(MutationTimestampGranularity, NonMillisecondTimestampsRejected) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   auto const* const plain_family = "plain";
   auto const* const aggregate_family = "aggregate";
@@ -1998,8 +1963,7 @@ TEST(MutationTimestampGranularity, NonMillisecondTimestampsRejected) {
 }
 
 TEST(MutationTimestampGranularity, AddToCellInvalidTimestampsRejected) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const aggregate_family = "aggregate";
   auto const* const column_qualifier = "column_qualifier";
 
@@ -2039,8 +2003,7 @@ TEST(MutationTimestampGranularity, AddToCellInvalidTimestampsRejected) {
 
 TEST(MutationTimestampGranularity,
      DeleteFromColumnNonMillisecondRangeRejected) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
@@ -2065,8 +2028,7 @@ TEST(MutationTimestampGranularity,
 }
 
 TEST(MutationTimestampGranularity, DeleteFromColumnNegativeRangeRejected) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
@@ -2091,8 +2053,7 @@ TEST(MutationTimestampGranularity, DeleteFromColumnNegativeRangeRejected) {
 }
 
 TEST(MutationTimestampGranularity, InvalidTimestampRollsBackEarlierMutations) {
-  auto const* const table_name =
-      "mutation_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const row_key = "0";
   auto const* const column_family_name = "test";
   auto const* const column_qualifier = "test";
@@ -2114,7 +2075,7 @@ TEST(MutationTimestampGranularity, InvalidTimestampRollsBackEarlierMutations) {
 
 TEST(PrepareTableSchema, InvalidGranularityRejected) {
   auto schema =
-      CreateSchema("mutation_projects/test/instances/test/tables/test",
+      CreateSchema("projects/test/instances/test/tables/test",
                    {{"plain", ::google::bigtable::admin::v2::ColumnFamily()}});
   schema.set_granularity(
       static_cast<::google::bigtable::admin::v2::Table::TimestampGranularity>(

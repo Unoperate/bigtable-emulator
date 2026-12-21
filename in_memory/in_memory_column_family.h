@@ -244,9 +244,9 @@ class InMemoryColumnFamily : public ColumnFamily {
  public:
   InMemoryColumnFamily() = default;
   // ConstructAggregateColumnFamily can be used to return an aggregate
-  // ColumnFamily that can support AddToCell or MergeToCell and
+  // InMemoryColumnFamily that can support AddToCell or MergeToCell and
   // similar aggregate complex types. To construct an ordinary
-  // ColumnFamily, use the default constructor ColumnFamily().
+  // InMemoryColumnFamily, use the default constructor InMemoryColumnFamily().
   static StatusOr<std::shared_ptr<InMemoryColumnFamily>>
   ConstructAggregateColumnFamily(google::bigtable::admin::v2::Type value_type);
 

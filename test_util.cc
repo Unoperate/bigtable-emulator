@@ -116,8 +116,7 @@ Status HasCell(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
         GCP_ERROR_INFO().WithMetadata("column family", column_family));
   }
 
-  auto const& cf =
-      std::static_pointer_cast<InMemoryColumnFamily>(column_family_it->second);
+  auto const& cf = column_family_it->second;
   auto column_family_row_it = cf->find(row_key);
   if (column_family_row_it == cf->end()) {
     return NotFoundError("no row key found in column family",
@@ -165,8 +164,7 @@ Status HasRow(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
         GCP_ERROR_INFO().WithMetadata("column family", column_family));
   }
 
-  auto const& cf =
-      std::static_pointer_cast<InMemoryColumnFamily>(column_family_it->second);
+  auto const& cf = column_family_it->second;
   auto column_family_row_it = cf->find(row_key);
   if (column_family_row_it == cf->end()) {
     return NotFoundError("row key not found in column family",

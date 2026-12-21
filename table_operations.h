@@ -146,7 +146,7 @@ class AdminOperations {
   ~AdminOperations() = default;
 };
 
-/// One object per table: one RocksDB database, or one set of maps.
+/// One object per table.
 class TableOperations : public DataOperations, public AdminOperations {
  public:
   virtual ~TableOperations() = default;

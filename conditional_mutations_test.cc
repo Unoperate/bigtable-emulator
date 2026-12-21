@@ -20,8 +20,7 @@ namespace bigtable {
 namespace emulator {
 
 TEST(ConditionalMutations, TestTrueMutations) {
-  auto const* const table_name =
-      "conditional_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const column_family_name = "test_column_family";
   auto const* const row_key = "0";
   auto const* const column_qualifier = "column_1";
@@ -34,6 +33,7 @@ TEST(ConditionalMutations, TestTrueMutations) {
 
   ASSERT_STATUS_OK(maybe_table);
   auto table = maybe_table.value();
+
   ::google::bigtable::v2::Mutation true_mutation;
   auto* set_cell_mutation = true_mutation.mutable_set_cell();
   set_cell_mutation->set_family_name(column_family_name);
@@ -85,8 +85,7 @@ TEST(ConditionalMutations, TestTrueMutations) {
 }
 
 TEST(ConditionalMutations, RejectInvalidRequest) {
-  auto const* const table_name =
-      "conditional_projects/test/instances/test/tables/test";
+  auto const* const table_name = "projects/test/instances/test/tables/test";
   auto const* const column_family_name = "test_column_family";
   auto const* const row_key = "0";
   auto const* const column_qualifier = "column_1";
