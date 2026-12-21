@@ -135,8 +135,7 @@ Status HasCell(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
 
   auto& column_row = column_row_it->second;
   auto timestamp_it =
-      column_row.find(std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::microseconds(timestamp_micros)));
+      column_row.find(std::chrono::microseconds(timestamp_micros));
   if (timestamp_it == column_row.end()) {
     return NotFoundError(
         "timestamp not found",

@@ -37,11 +37,6 @@ namespace cloud {
 namespace bigtable {
 namespace emulator {
 
-inline std::chrono::microseconds NowTruncatedToMillis() {
-  return std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::system_clock::now().time_since_epoch());
-}
-
 class FilteredColumnFamilyStream;
 
 /// Fails unless `value_type` is an aggregate the emulator supports: Sum, Min

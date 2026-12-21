@@ -74,9 +74,11 @@ class ColumnRow {
   ColumnRow(ColumnRow const&) = delete;
   ColumnRow& operator=(ColumnRow const&) = delete;
 
-  StatusOr<ReadModifyWriteCellResult> ReadModifyWrite(std::int64_t inc_value);
+  StatusOr<ReadModifyWriteCellResult> ReadModifyWrite(
+      std::int64_t inc_value, std::chrono::microseconds system_time);
 
-  ReadModifyWriteCellResult ReadModifyWrite(std::string const& append_value);
+  ReadModifyWriteCellResult ReadModifyWrite(
+      std::string const& append_value, std::chrono::microseconds system_time);
 
   /**
    * Insert or update and existing cell at a given timestamp.
@@ -152,13 +154,16 @@ class ColumnRow {
 class ColumnFamilyRow {
  public:
   StatusOr<ReadModifyWriteCellResult> ReadModifyWrite(
-      std::string const& column_qualifier, std::int64_t inc_value) {
-    return columns_[column_qualifier].ReadModifyWrite(inc_value);
+      std::string const& column_qualifier, std::int64_t inc_value,
+      std::chrono::microseconds system_time) {
+    return columns_[column_qualifier].ReadModifyWrite(inc_value, system_time);
   };
 
-  ReadModifyWriteCellResult ReadModifyWrite(std::string const& column_qualifier,
-                                            std::string const& append_value) {
-    return columns_[column_qualifier].ReadModifyWrite(append_value);
+  ReadModifyWriteCellResult ReadModifyWrite(
+      std::string const& column_qualifier, std::string const& append_value,
+      std::chrono::microseconds system_time) {
+    return columns_[column_qualifier].ReadModifyWrite(append_value,
+                                                      system_time);
   }
 
   /**
@@ -254,14 +259,16 @@ class InMemoryColumnFamily : public ColumnFamily {
 
   StatusOr<ReadModifyWriteCellResult> ReadModifyWrite(
       std::string const& row_key, std::string const& column_qualifier,
-      std::int64_t inc_value) {
-    return rows_[row_key].ReadModifyWrite(column_qualifier, inc_value);
+      std::int64_t inc_value, std::chrono::microseconds system_time) {
+    return rows_[row_key].ReadModifyWrite(column_qualifier, inc_value,
+                                          system_time);
   };
 
-  ReadModifyWriteCellResult ReadModifyWrite(std::string const& row_key,
-                                            std::string const& column_qualifier,
-                                            std::string const& append_value) {
-    return rows_[row_key].ReadModifyWrite(column_qualifier, append_value);
+  ReadModifyWriteCellResult ReadModifyWrite(
+      std::string const& row_key, std::string const& column_qualifier,
+      std::string const& append_value, std::chrono::microseconds system_time) {
+    return rows_[row_key].ReadModifyWrite(column_qualifier, append_value,
+                                          system_time);
   };
 
   /**

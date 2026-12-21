@@ -38,9 +38,7 @@ namespace bigtable {
 namespace emulator {
 
 StatusOr<ReadModifyWriteCellResult> ColumnRow::ReadModifyWrite(
-    std::int64_t inc_value) {
-  auto const system_time = NowTruncatedToMillis();
-
+    std::int64_t inc_value, std::chrono::microseconds system_time) {
   if (cells_.empty()) {
     std::string value = google::cloud::internal::EncodeBigEndian(inc_value);
     cells_[system_time] = value;
@@ -77,8 +75,7 @@ StatusOr<ReadModifyWriteCellResult> ColumnRow::ReadModifyWrite(
 }
 
 ReadModifyWriteCellResult ColumnRow::ReadModifyWrite(
-    std::string const& append_value) {
-  auto const system_time = NowTruncatedToMillis();
+    std::string const& append_value, std::chrono::microseconds system_time) {
   if (cells_.empty()) {
     cells_[system_time] = append_value;
 

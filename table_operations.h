@@ -54,7 +54,9 @@ FamiliesToReadModifyWriteResponse(
     std::map<std::string, InMemoryColumnFamily> const& families);
 
 /// One row operation, rolled back if destroyed without Commit(). Lives only
-/// while the Table holds its data lock.
+/// while the Table holds its data lock. Mutation timestamps must already be
+/// validated by the caller: non-negative and millisecond-aligned, except a
+/// SetCell timestamp of -1 that comes with `timestamp_override`.
 class RowTransaction {
  public:
   explicit RowTransaction(std::string const& row_key) : row_key_(row_key) {}
@@ -81,7 +83,8 @@ class RowTransaction {
 
   virtual StatusOr<::google::bigtable::v2::ReadModifyWriteRowResponse>
   ReadModifyWriteRow(
-      google::bigtable::v2::ReadModifyWriteRowRequest const& request) = 0;
+      google::bigtable::v2::ReadModifyWriteRowRequest const& request,
+      std::chrono::microseconds system_time) = 0;
 
   /// Whether `filter` leaves any cell of this row.
   virtual StatusOr<bool> RowMatches(
@@ -184,6 +187,8 @@ class TableOperationsBase : public TableOperations {
  protected:
   std::map<std::string, std::shared_ptr<CF>> column_families_;
 };
+
+Status ValidateSchema(google::bigtable::admin::v2::Table const& schema);
 
 /// Validates `request` against `schema` and returns the new schema.
 StatusOr<google::bigtable::admin::v2::Table>

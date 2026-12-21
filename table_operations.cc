@@ -106,6 +106,16 @@ Status ValidateAddToCellTransaction(
   return Status();
 }
 
+Status ValidateSchema(google::bigtable::admin::v2::Table const& schema) {
+  if (schema.granularity() != google::bigtable::admin::v2::Table::MILLIS) {
+    return InvalidArgumentError(
+        "Invalid timestamp granularity.",
+        GCP_ERROR_INFO().WithMetadata("granularity",
+                                      std::to_string(schema.granularity())));
+  }
+  return Status();
+}
+
 StatusOr<google::bigtable::admin::v2::Table>
 ApplyModifyColumnFamiliesToSchemaOnly(
     google::bigtable::admin::v2::ModifyColumnFamiliesRequest const& request,
