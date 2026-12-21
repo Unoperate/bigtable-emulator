@@ -196,32 +196,6 @@ FamiliesToReadModifyWriteResponse(
     std::string const& row_key,
     std::map<std::string, InMemoryColumnFamily> const& families);
 
-/**
- * A `AbstractCellStreamImpl` which streams filtered contents of the table.
- *
- * Underneath is essentially a collection of
- * `FilteredInMemoryColumnFamilyStream`s. All filters applied to
- * `FilteredInMemoryColumnFamilyStream` are propagated to the underlying
- * `FilteredInMemoryColumnFamilyStream`, except for `FamilyNameRegex`, which is
- * handled by this subclass.
- *
- * This class is public only to enable testing.
- */
-class FilteredTableStream : public MergeCellStreams {
- public:
-  explicit FilteredTableStream(
-      std::vector<std::unique_ptr<FilteredInMemoryColumnFamilyStream>>
-          cf_streams)
-      : MergeCellStreams(CreateCellStreams(std::move(cf_streams))) {}
-
-  bool ApplyFilter(InternalFilter const& internal_filter) override;
-
- private:
-  static std::vector<CellStream> CreateCellStreams(
-      std::vector<std::unique_ptr<FilteredInMemoryColumnFamilyStream>>
-          cf_streams);
-};
-
 }  // namespace emulator
 }  // namespace bigtable
 }  // namespace cloud

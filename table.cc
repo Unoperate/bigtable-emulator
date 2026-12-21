@@ -23,6 +23,7 @@
 #include "absl/types/variant.h"
 #include "bigtable_limits.h"
 #include "filter.h"
+#include "filtered_table_stream.h"
 #include "google/protobuf/util/field_mask_util.h"
 #include "in_memory/in_memory_column_family.h"
 #include "range_set.h"
@@ -414,52 +415,6 @@ StatusOr<CellStream> Table::CreateCellStream(
   }
 
   return table_stream_ctor();
-}
-
-bool FilteredTableStream::ApplyFilter(InternalFilter const& internal_filter) {
-  if (!absl::holds_alternative<FamilyNameRegex>(internal_filter) &&
-      !absl::holds_alternative<ColumnRange>(internal_filter)) {
-    return MergeCellStreams::ApplyFilter(internal_filter);
-  }
-  // internal_filter is either FamilyNameRegex or ColumnRange
-  for (auto stream_it = unfinished_streams_.begin();
-       stream_it != unfinished_streams_.end();) {
-    auto* cf_stream = dynamic_cast<FilteredInMemoryColumnFamilyStream*>(
-        &(*stream_it)->impl());
-    assert(cf_stream);
-
-    if ((absl::holds_alternative<FamilyNameRegex>(internal_filter) &&
-         !re2::RE2::PartialMatch(
-             cf_stream->column_family_name(),
-             *absl::get<FamilyNameRegex>(internal_filter).regex)) ||
-        (absl::holds_alternative<ColumnRange>(internal_filter) &&
-         absl::get<ColumnRange>(internal_filter).column_family !=
-             cf_stream->column_family_name())) {
-      stream_it = unfinished_streams_.erase(stream_it);
-      continue;
-    }
-
-    if (absl::holds_alternative<ColumnRange>(internal_filter) &&
-        absl::get<ColumnRange>(internal_filter).column_family ==
-            cf_stream->column_family_name()) {
-      cf_stream->ApplyFilter(internal_filter);
-    }
-
-    stream_it++;
-  }
-
-  return true;
-}
-
-std::vector<CellStream> FilteredTableStream::CreateCellStreams(
-    std::vector<std::unique_ptr<FilteredInMemoryColumnFamilyStream>>
-        cf_streams) {
-  std::vector<CellStream> res;
-  res.reserve(cf_streams.size());
-  for (auto& stream : cf_streams) {
-    res.emplace_back(std::move(stream));
-  }
-  return res;
 }
 
 StatusOr<StringRangeSet> CreateStringRangeSet(
