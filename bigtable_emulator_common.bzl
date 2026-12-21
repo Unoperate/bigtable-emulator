@@ -27,6 +27,7 @@ bigtable_emulator_common_hdrs = [
     "row_streamer.h",
     "server.h",
     "table.h",
+    "table_operations.h",
     "test_util.h",
     "to_grpc_status.h",
 ]

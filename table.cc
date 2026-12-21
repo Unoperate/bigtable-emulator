@@ -320,20 +320,14 @@ Status Table::MutateRows(
   return Status();
 }
 
-// NOLINTBEGIN(readability-function-cognitive-complexity)
-Status Table::DoMutationsWithPossibleRollback(
-    std::string const& row_key,
+namespace {
+
+/// Applies `mutations` to `row_transaction` in order and stops at the first
+/// failure. Does not commit.
+Status ApplyMutations(
+    RowTransaction& row_transaction,
     google::protobuf::RepeatedPtrField<google::bigtable::v2::Mutation> const&
         mutations) {
-  if (row_key.size() > kMaxRowLen) {
-    return InvalidArgumentError(
-        "The row_key is longer than 4KiB",
-        GCP_ERROR_INFO().WithMetadata("row_key size",
-                                      absl::StrFormat("%zu", row_key.size())));
-  }
-
-  InMemoryRowTransaction row_transaction(this->get(), row_key);
-
   for (auto const& mutation : mutations) {
     if (mutation.has_set_cell()) {
       auto const& set_cell = mutation.set_cell();
@@ -405,14 +399,34 @@ Status Table::DoMutationsWithPossibleRollback(
     }
   }
 
+  return Status();
+}
+
+}  // anonymous namespace
+
+Status Table::DoMutationsWithPossibleRollback(
+    std::string const& row_key,
+    google::protobuf::RepeatedPtrField<google::bigtable::v2::Mutation> const&
+        mutations) {
+  if (row_key.size() > kMaxRowLen) {
+    return InvalidArgumentError(
+        "The row_key is longer than 4KiB",
+        GCP_ERROR_INFO().WithMetadata("row_key size",
+                                      absl::StrFormat("%zu", row_key.size())));
+  }
+
+  InMemoryRowTransaction row_transaction(this->get(), row_key);
+
+  auto status = ApplyMutations(row_transaction, mutations);
+  if (!status.ok()) {
+    return status;
+  }
+
   // If we get here, all mutations on the row have succeeded. We can
   // commit and return which will prevent the destructor from undoing
   // the transaction.
-  row_transaction.commit();
-
-  return Status();
+  return row_transaction.Commit();
 }
-// NOLINTEND(readability-function-cognitive-complexity)
 
 StatusOr<CellStream> Table::CreateCellStream(
     std::shared_ptr<StringRangeSet> range_set,
@@ -500,37 +514,26 @@ Table::CheckAndMutateRow(
                                       request.DebugString()));
   }
 
-  auto range_set = std::make_shared<StringRangeSet>();
-  range_set->Sum(StringRangeSet::Range(row_key, false, row_key, false));
+  InMemoryRowTransaction row_transaction(this->get(), row_key);
 
-  StatusOr<CellStream> maybe_stream;
+  absl::optional<google::bigtable::v2::RowFilter> predicate;
   if (request.has_predicate_filter()) {
-    maybe_stream =
-        CreateCellStream(range_set, std::move(request.predicate_filter()));
-  } else {
-    maybe_stream = CreateCellStream(range_set, absl::nullopt);
+    predicate = request.predicate_filter();
+  }
+  auto maybe_a_cell_is_found = row_transaction.RowMatches(predicate);
+  if (!maybe_a_cell_is_found) {
+    return maybe_a_cell_is_found.status();
+  }
+  bool const a_cell_is_found = *maybe_a_cell_is_found;
+
+  auto status = ApplyMutations(
+      row_transaction,
+      a_cell_is_found ? request.true_mutations() : request.false_mutations());
+  if (!status.ok()) {
+    return status;
   }
 
-  if (!maybe_stream) {
-    return maybe_stream.status();
-  }
-
-  bool a_cell_is_found = false;
-
-  CellStream& stream = *maybe_stream;
-  if (stream) {  // At least one cell/value found when filter is applied
-    a_cell_is_found = true;
-  }
-
-  Status status;
-  if (a_cell_is_found) {
-    status = DoMutationsWithPossibleRollback(request.row_key(),
-                                             request.true_mutations());
-  } else {
-    status = DoMutationsWithPossibleRollback(request.row_key(),
-                                             request.false_mutations());
-  }
-
+  status = row_transaction.Commit();
   if (!status.ok()) {
     return status;
   }
@@ -814,7 +817,10 @@ Table::ReadModifyWriteRow(
     return maybe_response.status();
   }
 
-  row_transaction.commit();
+  auto status = row_transaction.Commit();
+  if (!status.ok()) {
+    return status;
+  }
 
   return std::move(maybe_response.value());
 }

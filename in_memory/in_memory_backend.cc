@@ -20,13 +20,16 @@
 #include "absl/strings/str_format.h"
 #include "absl/types/optional.h"
 #include "absl/types/variant.h"
+#include "filter.h"
 #include "in_memory/in_memory_column_family.h"
+#include "range_set.h"
 #include <google/bigtable/admin/v2/types.pb.h>
 #include <google/bigtable/v2/bigtable.pb.h>
 #include <google/bigtable/v2/data.pb.h>
 #include <chrono>
 #include <cstdlib>
 #include <map>
+#include <memory>
 #include <stack>
 #include <string>
 #include <utility>
@@ -360,6 +363,26 @@ InMemoryRowTransaction::ReadModifyWriteRow(
 
   // Now assemble the returned value.
   return FamiliesToReadModifyWriteResponse(row_key_, tmp_families);
+}
+
+StatusOr<bool> InMemoryRowTransaction::RowMatches(
+    absl::optional<btproto::RowFilter> const& filter) {
+  auto range_set = std::make_shared<StringRangeSet>();
+  range_set->Sum(StringRangeSet::Range(row_key_, false, row_key_, false));
+
+  auto maybe_stream = table_->CreateCellStream(range_set, filter);
+  if (!maybe_stream) {
+    return maybe_stream.status();
+  }
+
+  bool a_cell_is_found = false;
+
+  CellStream& stream = *maybe_stream;
+  if (stream) {  // At least one cell/value found when filter is applied
+    a_cell_is_found = true;
+  }
+
+  return a_cell_is_found;
 }
 
 void InMemoryRowTransaction::Undo() {
