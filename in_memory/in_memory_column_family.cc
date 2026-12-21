@@ -224,20 +224,20 @@ absl::optional<Cell> ColumnFamilyRow::DeleteTimeStamp(
   return ret;
 }
 
-absl::optional<std::string> ColumnFamily::SetCell(
+absl::optional<std::string> InMemoryColumnFamily::SetCell(
     std::string const& row_key, std::string const& column_qualifier,
     std::chrono::microseconds timestamp, std::string const& value) {
   return rows_[row_key].SetCell(column_qualifier, timestamp, value);
 }
 
-StatusOr<absl::optional<std::string>> ColumnFamily::UpdateCell(
+StatusOr<absl::optional<std::string>> InMemoryColumnFamily::UpdateCell(
     std::string const& row_key, std::string const& column_qualifier,
     std::chrono::microseconds timestamp, std::string& value) {
   return rows_[row_key].UpdateCell(column_qualifier, timestamp, value,
                                    update_cell_);
 }
 
-std::map<std::string, std::vector<Cell>> ColumnFamily::DeleteRow(
+std::map<std::string, std::vector<Cell>> InMemoryColumnFamily::DeleteRow(
     std::string const& row_key) {
   std::map<std::string, std::vector<Cell>> res;
 
@@ -260,7 +260,7 @@ std::map<std::string, std::vector<Cell>> ColumnFamily::DeleteRow(
   return res;
 }
 
-std::vector<Cell> ColumnFamily::DeleteColumn(
+std::vector<Cell> InMemoryColumnFamily::DeleteColumn(
     std::string const& row_key, std::string const& column_qualifier,
     ::google::bigtable::v2::TimestampRange const& time_range) {
   auto row_it = rows_.find(row_key);
@@ -268,7 +268,7 @@ std::vector<Cell> ColumnFamily::DeleteColumn(
   return DeleteColumn(row_it, column_qualifier, time_range);
 }
 
-std::vector<Cell> ColumnFamily::DeleteColumn(
+std::vector<Cell> InMemoryColumnFamily::DeleteColumn(
     std::map<std::string, ColumnFamilyRow>::iterator row_it,
     std::string const& column_qualifier,
     ::google::bigtable::v2::TimestampRange const& time_range) {
@@ -283,7 +283,7 @@ std::vector<Cell> ColumnFamily::DeleteColumn(
   return {};
 }
 
-absl::optional<Cell> ColumnFamily::DeleteTimeStamp(
+absl::optional<Cell> InMemoryColumnFamily::DeleteTimeStamp(
     std::string const& row_key, std::string const& column_qualifier,
     std::chrono::microseconds timestamp) {
   auto row_it = rows_.find(row_key);
@@ -299,9 +299,10 @@ absl::optional<Cell> ColumnFamily::DeleteTimeStamp(
   return ret;
 }
 
-class FilteredColumnFamilyStream::FilterApply {
+class FilteredInMemoryColumnFamilyStream::FilterApply {
  public:
-  explicit FilterApply(FilteredColumnFamilyStream& parent) : parent_(parent) {}
+  explicit FilterApply(FilteredInMemoryColumnFamilyStream& parent)
+      : parent_(parent) {}
 
   bool operator()(ColumnRange const& column_range) {
     if (column_range.column_family == parent_.column_family_name_) {
@@ -328,31 +329,31 @@ class FilteredColumnFamilyStream::FilterApply {
   }
 
  private:
-  FilteredColumnFamilyStream& parent_;
+  FilteredInMemoryColumnFamilyStream& parent_;
 };
 
-FilteredColumnFamilyStream::FilteredColumnFamilyStream(
-    ColumnFamily const& column_family, std::string column_family_name,
+FilteredInMemoryColumnFamilyStream::FilteredInMemoryColumnFamilyStream(
+    InMemoryColumnFamily const& column_family, std::string column_family_name,
     std::shared_ptr<StringRangeSet const> row_set)
     : column_family_name_(std::move(column_family_name)),
       row_ranges_(std::move(row_set)),
       column_ranges_(StringRangeSet::All()),
       timestamp_ranges_(TimestampRangeSet::All()),
-      rows_(
-          StringRangeFilteredMapView<ColumnFamily>(column_family, *row_ranges_),
-          std::cref(row_regexes_)) {}
+      rows_(StringRangeFilteredMapView<InMemoryColumnFamily>(column_family,
+                                                             *row_ranges_),
+            std::cref(row_regexes_)) {}
 
-bool FilteredColumnFamilyStream::ApplyFilter(
+bool FilteredInMemoryColumnFamilyStream::ApplyFilter(
     InternalFilter const& internal_filter) {
   assert(!initialized_);
   return absl::visit(FilterApply(*this), internal_filter);
 }
 
-bool FilteredColumnFamilyStream::HasValue() const {
+bool FilteredInMemoryColumnFamilyStream::HasValue() const {
   InitializeIfNeeded();
   return *row_it_ != rows_.end();
 }
-CellView const& FilteredColumnFamilyStream::Value() const {
+CellView const& FilteredInMemoryColumnFamilyStream::Value() const {
   InitializeIfNeeded();
   if (!cur_value_) {
     cur_value_ = CellView((*row_it_)->first, column_family_name_,
@@ -362,7 +363,7 @@ CellView const& FilteredColumnFamilyStream::Value() const {
   return cur_value_.value();
 }
 
-bool FilteredColumnFamilyStream::Next(NextMode mode) {
+bool FilteredInMemoryColumnFamilyStream::Next(NextMode mode) {
   InitializeIfNeeded();
   cur_value_.reset();
   assert(*row_it_ != rows_.end());
@@ -386,7 +387,7 @@ bool FilteredColumnFamilyStream::Next(NextMode mode) {
   return true;
 }
 
-void FilteredColumnFamilyStream::InitializeIfNeeded() const {
+void FilteredInMemoryColumnFamilyStream::InitializeIfNeeded() const {
   if (!initialized_) {
     row_it_ = rows_.begin();
     PointToFirstCellAfterRowChange();
@@ -394,7 +395,8 @@ void FilteredColumnFamilyStream::InitializeIfNeeded() const {
   }
 }
 
-bool FilteredColumnFamilyStream::PointToFirstCellAfterColumnChange() const {
+bool FilteredInMemoryColumnFamilyStream::PointToFirstCellAfterColumnChange()
+    const {
   for (; column_it_.value() != columns_.value().end(); ++(column_it_.value())) {
     cells_ = TimestampRangeFilteredMapView<ColumnRow>(
         column_it_.value()->second, timestamp_ranges_);
@@ -406,7 +408,8 @@ bool FilteredColumnFamilyStream::PointToFirstCellAfterColumnChange() const {
   return false;
 }
 
-bool FilteredColumnFamilyStream::PointToFirstCellAfterRowChange() const {
+bool FilteredInMemoryColumnFamilyStream::PointToFirstCellAfterRowChange()
+    const {
   for (; (*row_it_) != rows_.end(); ++(*row_it_)) {
     columns_ = RegexFiteredMapView<StringRangeFilteredMapView<ColumnFamilyRow>>(
         StringRangeFilteredMapView<ColumnFamilyRow>((*row_it_)->second,
@@ -420,10 +423,10 @@ bool FilteredColumnFamilyStream::PointToFirstCellAfterRowChange() const {
   return false;
 }
 
-StatusOr<std::shared_ptr<ColumnFamily>>
-ColumnFamily::ConstructAggregateColumnFamily(
+StatusOr<std::shared_ptr<InMemoryColumnFamily>>
+InMemoryColumnFamily::ConstructAggregateColumnFamily(
     google::bigtable::admin::v2::Type value_type) {
-  auto cf = std::make_shared<ColumnFamily>();
+  auto cf = std::make_shared<InMemoryColumnFamily>();
 
   if (value_type.has_aggregate_type()) {
     auto const& aggregate_type = value_type.aggregate_type();

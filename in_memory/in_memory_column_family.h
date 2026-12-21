@@ -234,7 +234,7 @@ class ColumnFamilyRow {
   }
 
  private:
-  friend class ColumnFamily;
+  friend class InMemoryColumnFamily;
 
   std::map<std::string, ColumnRow> columns_;
 };
@@ -248,19 +248,19 @@ class ColumnFamilyRow {
  * It is guaranteed that every returned `ColumnFamilyRow` contains at least one
  * `ColumnRow`.
  */
-class ColumnFamily {
+class InMemoryColumnFamily {
  public:
-  ColumnFamily() = default;
+  InMemoryColumnFamily() = default;
   // ConstructAggregateColumnFamily can be used to return an aggregate
-  // ColumnFamily that can support AddToCell or MergeToCell and
+  // InMemoryColumnFamily that can support AddToCell or MergeToCell and
   // similar aggregate complex types. To construct an ordinary
-  // ColumnFamily, use the default constructor ColumnFamily().
-  static StatusOr<std::shared_ptr<ColumnFamily>> ConstructAggregateColumnFamily(
-      google::bigtable::admin::v2::Type value_type);
+  // InMemoryColumnFamily, use the default constructor InMemoryColumnFamily().
+  static StatusOr<std::shared_ptr<InMemoryColumnFamily>>
+  ConstructAggregateColumnFamily(google::bigtable::admin::v2::Type value_type);
 
   // Disable copying.
-  ColumnFamily(ColumnFamily const&) = delete;
-  ColumnFamily& operator=(ColumnFamily const&) = delete;
+  InMemoryColumnFamily(InMemoryColumnFamily const&) = delete;
+  InMemoryColumnFamily& operator=(InMemoryColumnFamily const&) = delete;
 
   using const_iterator = std::map<std::string, ColumnFamilyRow>::const_iterator;
   using iterator = std::map<std::string, ColumnFamilyRow>::iterator;
@@ -387,7 +387,7 @@ class ColumnFamily {
     return rows_.erase(row_it);
   }
 
-  void clear() { rows_.clear(); }
+  void RemoveAllDataFromColumnFamily() { rows_.clear(); };
   absl::optional<google::bigtable::admin::v2::Type> GetValueType() {
     return value_type_;
   };
@@ -469,7 +469,7 @@ class ColumnFamily {
  * A stream of cells which allows for filtering unwanted ones.
  *
  * In absence of any filters, objects of this class stream the contents of a
- * whole `ColumnFamily` just like true `Bigtable` would.
+ * whole `InMemoryColumnFamily` just like true `Bigtable` would.
  *
  * The users can apply the following filters:
  * * row sets - to only stream cells for relevant rows
@@ -479,9 +479,9 @@ class ColumnFamily {
  * * timestamp ranges - to only stream cells with timestamps in given ranges
  *
  * Objects of this class are not thread safe. Their users need to ensure that
- * underlying `ColumnFamily` object tree doesn't change.
+ * underlying `InMemoryColumnFamily` object tree doesn't change.
  */
-class FilteredColumnFamilyStream : public AbstractCellStreamImpl {
+class FilteredInMemoryColumnFamilyStream : public AbstractCellStreamImpl {
  public:
   /**
    * Construct a new object.
@@ -493,9 +493,9 @@ class FilteredColumnFamilyStream : public AbstractCellStreamImpl {
    * @row_set the row set indicating which row keys include in the returned
    *     values.
    */
-  FilteredColumnFamilyStream(ColumnFamily const& column_family,
-                             std::string column_family_name,
-                             std::shared_ptr<StringRangeSet const> row_set);
+  FilteredInMemoryColumnFamilyStream(
+      InMemoryColumnFamily const& column_family, std::string column_family_name,
+      std::shared_ptr<StringRangeSet const> row_set);
   bool ApplyFilter(InternalFilter const& internal_filter) override;
   bool HasValue() const override;
   CellView const& Value() const override;
@@ -536,7 +536,7 @@ class FilteredColumnFamilyStream : public AbstractCellStreamImpl {
   std::vector<std::shared_ptr<re2::RE2 const>> column_regexes_;
   mutable TimestampRangeSet timestamp_ranges_;
 
-  RegexFiteredMapView<StringRangeFilteredMapView<ColumnFamily>> rows_;
+  RegexFiteredMapView<StringRangeFilteredMapView<InMemoryColumnFamily>> rows_;
   mutable absl::optional<
       RegexFiteredMapView<StringRangeFilteredMapView<ColumnFamilyRow>>>
       columns_;
@@ -547,7 +547,7 @@ class FilteredColumnFamilyStream : public AbstractCellStreamImpl {
   //   if (row_it_ != rows_.end()) then
   //   cell_it_ != cells.end() && column_it_ != columns_.end().
   mutable absl::optional<RegexFiteredMapView<
-      StringRangeFilteredMapView<ColumnFamily>>::const_iterator>
+      StringRangeFilteredMapView<InMemoryColumnFamily>>::const_iterator>
       row_it_;
   mutable absl::optional<RegexFiteredMapView<
       StringRangeFilteredMapView<ColumnFamilyRow>>::const_iterator>

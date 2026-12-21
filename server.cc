@@ -49,14 +49,14 @@ namespace btadmin = ::google::bigtable::admin::v2;
 
 class EmulatorService final : public btproto::Bigtable::Service {
  public:
-  explicit EmulatorService(std::shared_ptr<Cluster> cluster)
-      : cluster_(std::move(cluster)) {}
+  explicit EmulatorService(std::shared_ptr<Registry> registry)
+      : registry_(std::move(registry)) {}
 
   grpc::Status ReadRows(
       grpc::ServerContext* /* context */,
       btproto::ReadRowsRequest const* request,
       grpc::ServerWriter<btproto::ReadRowsResponse>* writer) override {
-    auto maybe_table = cluster_->FindTable(request->table_name());
+    auto maybe_table = registry_->FindTable(request->table_name());
     if (!maybe_table) {
       return ToGrpcStatus(maybe_table.status());
     }
@@ -68,7 +68,7 @@ class EmulatorService final : public btproto::Bigtable::Service {
       grpc::ServerContext* /* context */,
       btproto::SampleRowKeysRequest const* request,
       grpc::ServerWriter<btproto::SampleRowKeysResponse>* writer) override {
-    auto maybe_table = cluster_->FindTable(request->table_name());
+    auto maybe_table = registry_->FindTable(request->table_name());
     if (!maybe_table) {
       return ToGrpcStatus(maybe_table.status());
     }
@@ -81,7 +81,7 @@ class EmulatorService final : public btproto::Bigtable::Service {
   grpc::Status MutateRow(grpc::ServerContext* /* context */,
                          btproto::MutateRowRequest const* request,
                          btproto::MutateRowResponse* /* response */) override {
-    auto maybe_table = cluster_->FindTable(request->table_name());
+    auto maybe_table = registry_->FindTable(request->table_name());
     if (!maybe_table) {
       return ToGrpcStatus(maybe_table.status());
     }
@@ -92,7 +92,7 @@ class EmulatorService final : public btproto::Bigtable::Service {
       grpc::ServerContext* /* context */,
       btproto::MutateRowsRequest const* request,
       grpc::ServerWriter<btproto::MutateRowsResponse>* writer) override {
-    auto maybe_table = cluster_->FindTable(request->table_name());
+    auto maybe_table = registry_->FindTable(request->table_name());
     if (!maybe_table) {
       return ToGrpcStatus(maybe_table.status());
     }
@@ -128,7 +128,7 @@ class EmulatorService final : public btproto::Bigtable::Service {
       grpc::ServerContext* /* context */,
       btproto::CheckAndMutateRowRequest const* request,
       btproto::CheckAndMutateRowResponse* response) override {
-    auto maybe_table = cluster_->FindTable(request->table_name());
+    auto maybe_table = registry_->FindTable(request->table_name());
     if (!maybe_table) {
       return ToGrpcStatus(maybe_table.status());
     }
@@ -154,7 +154,7 @@ class EmulatorService final : public btproto::Bigtable::Service {
       grpc::ServerContext* /* context */,
       btproto::ReadModifyWriteRowRequest const* request,
       btproto::ReadModifyWriteRowResponse* response) override {
-    auto maybe_table = cluster_->FindTable(request->table_name());
+    auto maybe_table = registry_->FindTable(request->table_name());
     if (!maybe_table) {
       return ToGrpcStatus(maybe_table.status());
     }
@@ -170,18 +170,18 @@ class EmulatorService final : public btproto::Bigtable::Service {
   }
 
  private:
-  std::shared_ptr<Cluster> cluster_;
+  std::shared_ptr<Registry> registry_;
 };
 
 class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
  public:
-  explicit EmulatorTableService(std::shared_ptr<Cluster> cluster)
-      : cluster_(std::move(cluster)) {}
+  explicit EmulatorTableService(std::shared_ptr<Registry> registry)
+      : registry_(std::move(registry)) {}
   grpc::Status CreateTable(grpc::ServerContext* /* context */,
                            btadmin::CreateTableRequest const* request,
                            btadmin::Table* response) override {
     auto table_name = request->parent() + "/tables/" + request->table_id();
-    auto maybe_table = cluster_->CreateTable(table_name, request->table());
+    auto maybe_table = registry_->CreateTable(table_name, request->table());
     if (!maybe_table) {
       return ToGrpcStatus(maybe_table.status());
     }
@@ -198,7 +198,7 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
           GCP_ERROR_INFO().WithMetadata("page_token", request->page_token())));
     }
     auto maybe_tables =
-        cluster_->ListTables(request->parent(), request->view());
+        registry_->ListTables(request->parent(), request->view());
     if (!maybe_tables) {
       return ToGrpcStatus(maybe_tables.status());
     }
@@ -222,7 +222,7 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
   grpc::Status GetTable(grpc::ServerContext* /* context */,
                         btadmin::GetTableRequest const* request,
                         btadmin::Table* response) override {
-    auto maybe_table = cluster_->GetTable(request->name(), request->view());
+    auto maybe_table = registry_->GetTable(request->name(), request->view());
     if (!maybe_table) {
       return ToGrpcStatus(maybe_table.status());
     }
@@ -233,7 +233,7 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
   grpc::Status UpdateTable(grpc::ServerContext* /* context */,
                            btadmin::UpdateTableRequest const* request,
                            google::longrunning::Operation* response) override {
-    auto maybe_table = cluster_->FindTable(request->table().name());
+    auto maybe_table = registry_->FindTable(request->table().name());
     if (!maybe_table) {
       return ToGrpcStatus(maybe_table.status());
     }
@@ -259,14 +259,14 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
   grpc::Status DeleteTable(grpc::ServerContext* /* context */,
                            btadmin::DeleteTableRequest const* request,
                            google::protobuf::Empty* /* response */) override {
-    return ToGrpcStatus(cluster_->DeleteTable(request->name()));
+    return ToGrpcStatus(registry_->DeleteTable(request->name()));
   }
 
   grpc::Status ModifyColumnFamilies(
       grpc::ServerContext* /* context */,
       btadmin::ModifyColumnFamiliesRequest const* request,
       btadmin::Table* response) override {
-    auto maybe_table = cluster_->FindTable(request->name());
+    auto maybe_table = registry_->FindTable(request->name());
     if (!maybe_table) {
       return ToGrpcStatus(maybe_table.status());
     }
@@ -282,7 +282,7 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
   grpc::Status DropRowRange(grpc::ServerContext* /* context */,
                             btadmin::DropRowRangeRequest const* request,
                             google::protobuf::Empty* /* response */) override {
-    auto maybe_table = cluster_->FindTable(request->name());
+    auto maybe_table = registry_->FindTable(request->name());
     if (!maybe_table) {
       return ToGrpcStatus(maybe_table.status());
     }
@@ -299,7 +299,7 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
       grpc::ServerContext* /* context */,
       btadmin::GenerateConsistencyTokenRequest const* request,
       btadmin::GenerateConsistencyTokenResponse* response) override {
-    if (!cluster_->HasTable(request->name())) {
+    if (!registry_->HasTable(request->name())) {
       return ToGrpcStatus(NotFoundError(
           "Table does not exist.",
           GCP_ERROR_INFO().WithMetadata("table_name", request->name())));
@@ -312,7 +312,7 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
       grpc::ServerContext* /* context */,
       btadmin::CheckConsistencyRequest const* request,
       btadmin::CheckConsistencyResponse* response) override {
-    if (!cluster_->HasTable(request->name())) {
+    if (!registry_->HasTable(request->name())) {
       return ToGrpcStatus(NotFoundError(
           "Table does not exist.",
           GCP_ERROR_INFO().WithMetadata("table_name", request->name())));
@@ -329,16 +329,16 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
   }
 
  private:
-  std::shared_ptr<Cluster> cluster_;
+  std::shared_ptr<Registry> registry_;
 };
 
 class DefaultEmulatorServer : public EmulatorServer {
  public:
   DefaultEmulatorServer(std::string const& host, std::uint16_t port)
       : bound_port_(port),
-        cluster_(std::make_shared<Cluster>()),
-        bt_service_(cluster_),
-        table_service_(cluster_) {
+        registry_(std::make_shared<Registry>()),
+        bt_service_(registry_),
+        table_service_(registry_) {
     builder_.AddListeningPort(host + ":" + std::to_string(port),
                               grpc::InsecureServerCredentials(), &bound_port_);
     builder_.SetMaxReceiveMessageSize(256 * 1024 * 1024);
@@ -353,7 +353,7 @@ class DefaultEmulatorServer : public EmulatorServer {
 
  private:
   int bound_port_;
-  std::shared_ptr<Cluster> cluster_;
+  std::shared_ptr<Registry> registry_;
   EmulatorService bt_service_;
   EmulatorTableService table_service_;
   grpc::ServerBuilder builder_;
