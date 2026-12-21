@@ -61,6 +61,10 @@ class Table {
   /// Takes no table lock.
   std::shared_ptr<google::bigtable::admin::v2::Table const> Schema() const;
 
+  Status CheckAvailable() const;
+  /// Until restart.
+  void MarkUnavailable();
+
   Status Update(google::bigtable::admin::v2::Table const& new_schema,
                 google::protobuf::FieldMask const& to_update);
 
@@ -96,6 +100,10 @@ class Table {
   TableOperations* GetUtilities() { return operations_.get(); }
 
  private:
+  /// UNAVAILABLE once the table is unavailable. Call with `mu_` held.
+  StatusOr<emulator::DataOperations*> DataOperations() const;
+  StatusOr<emulator::AdminOperations*> AdminOperations();
+
   bool IsDeleteProtectedNoLock() const;
   void PublishSchema(google::bigtable::admin::v2::Table new_schema);
 
@@ -111,6 +119,7 @@ class Table {
   /// data operations; admin operations take it exclusive.
   mutable absl::Mutex mu_;
   std::unique_ptr<TableOperations> operations_;
+  std::atomic<bool> unavailable_{false};
 
   /// Access only via std::atomic_load and std::atomic_store.
   std::shared_ptr<google::bigtable::admin::v2::Table const> schema_;

@@ -80,7 +80,7 @@ class Registry {
    */
   StatusOr<google::bigtable::admin::v2::Table> GetTable(
       std::string const& table_name,
-      google::bigtable::admin::v2::Table_View view) const;
+      google::bigtable::admin::v2::Table_View view);
 
   /**
    * Delete a table by its name.

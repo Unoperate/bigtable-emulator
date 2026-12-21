@@ -39,6 +39,10 @@ namespace cloud {
 namespace bigtable {
 namespace emulator {
 
+using ::google::cloud::testing_util::StatusIs;
+
+constexpr char kTableName[] = "projects/test/instances/test/tables/test";
+
 Status SetCellsInMultipleRows(
     std::shared_ptr<google::cloud::bigtable::emulator::Table> table,
     std::string const& table_name,
@@ -158,6 +162,36 @@ TEST(DropRowRange, DropSome) {
         ASSERT_TRUE(status_or.value());
       }
     }
+  }
+}
+
+class FailingDropOperations : public InMemoryTableOperations {
+ public:
+  Status DropRowRange(std::string const&) override {
+    return UnavailableError("write failed", GCP_ERROR_INFO());
+  }
+  Status RemoveAllDataFromColumnFamilies() override {
+    return UnavailableError("commit failed", GCP_ERROR_INFO());
+  }
+};
+
+TEST(DropRowRangeFailure, UnavailableMarksTableUnavailable) {
+  ::google::bigtable::admin::v2::DropRowRangeRequest prefix_request;
+  prefix_request.set_name(kTableName);
+  prefix_request.set_row_key_prefix("a");
+  ::google::bigtable::admin::v2::DropRowRangeRequest all_request;
+  all_request.set_name(kTableName);
+  all_request.set_delete_all_data_from_table(true);
+
+  for (auto const& request : {prefix_request, all_request}) {
+    ::google::bigtable::admin::v2::Table schema;
+    schema.set_name(kTableName);
+    Table table(kTableName, std::move(schema),
+                std::make_unique<FailingDropOperations>());
+    EXPECT_THAT(table.DropRowRange(request), StatusIs(StatusCode::kUnavailable))
+        << request.DebugString();
+    EXPECT_THAT(table.CheckAvailable(), StatusIs(StatusCode::kUnavailable))
+        << request.DebugString();
   }
 }
 
