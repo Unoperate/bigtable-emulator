@@ -38,8 +38,7 @@ namespace emulator {
 
 // NOLINTBEGIN(readability-convert-member-functions-to-static)
 Status InMemoryRowTransaction::AddToCell(
-    ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
-    absl::optional<std::chrono::microseconds> timestamp_override) {
+    ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell) {
   auto status = table_->FindColumnFamily(add_to_cell);
   if (!status.ok()) {
     return status.status();
@@ -98,14 +97,10 @@ Status InMemoryRowTransaction::AddToCell(
   auto value = google::cloud::internal::EncodeBigEndian(int64_input);
   auto row_key = row_key_;
 
-  std::chrono::microseconds ts_ms;
-  if (timestamp_override.has_value()) {
-    ts_ms = timestamp_override.value();
-  } else {
-    ts_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::microseconds(
-            add_to_cell.timestamp().raw_timestamp_micros()));
-  }
+  std::chrono::microseconds ts_ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::microseconds(
+              add_to_cell.timestamp().raw_timestamp_micros()));
 
   if (!add_to_cell.has_column_qualifier() ||
       !add_to_cell.column_qualifier().has_raw_value()) {
