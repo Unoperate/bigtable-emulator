@@ -13,9 +13,9 @@
 // limitations under the License.
 
 #include "row_streamer.h"
+#include "absl/types/optional.h"
 #include "cell_view.h"
 #include <google/bigtable/v2/bigtable.pb.h>
-#include "absl/types/optional.h"
 #include <chrono>
 #include <utility>
 
@@ -41,17 +41,16 @@ bool RowStreamer::Stream(CellView const& cell) {
     chunk.set_row_key(cell.row_key());
     chunk.mutable_family_name()->set_value(cell.column_family());
     chunk.mutable_qualifier()->set_value(cell.column_qualifier());
-  }
-  if (current_row_key_ != cell.column_family()) {
+  } else if (current_column_family_ != cell.column_family()) {
     current_column_family_ = cell.column_family();
     current_column_qualifier_ = cell.column_qualifier();
     chunk.mutable_family_name()->set_value(cell.column_family());
     chunk.mutable_qualifier()->set_value(cell.column_qualifier());
-  }
-  if (current_row_key_ != cell.column_qualifier()) {
+  } else if (current_column_qualifier_ != cell.column_qualifier()) {
     current_column_qualifier_ = cell.column_qualifier();
     chunk.mutable_qualifier()->set_value(cell.column_qualifier());
   }
+
   chunk.set_timestamp_micros(cell.timestamp().count());
   chunk.set_value(cell.value());
   if (cell.HasLabel()) {
