@@ -70,8 +70,7 @@ class InMemoryRowTransaction {
                  absl::optional<std::chrono::microseconds> timestamp_override =
                      absl::nullopt);
   Status AddToCell(
-      ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
-      absl::optional<std::chrono::microseconds> timestamp_override);
+      ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell);
   Status MergeToCell(
       ::google::bigtable::v2::Mutation_MergeToCell const& merge_to_cell);
   Status DeleteFromColumn(

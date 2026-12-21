@@ -356,10 +356,7 @@ Status Table::DoMutationsWithPossibleRollback(
         return status;
       }
     } else if (mutation.has_add_to_cell()) {
-      auto const& add_to_cell = mutation.add_to_cell();
-
-      absl::optional<std::chrono::microseconds> timestamp_override =
-          absl::nullopt;
+      auto add_to_cell = mutation.add_to_cell();
 
       std::chrono::microseconds timestamp = std::chrono::microseconds::zero();
 
@@ -372,11 +369,11 @@ Status Table::DoMutationsWithPossibleRollback(
 
       // If no valid timestamp is provided, override with the system time.
       if (timestamp <= std::chrono::microseconds::zero()) {
-        timestamp = NowTruncatedToMillis();
-        timestamp_override.emplace(std::move(timestamp));
+        add_to_cell.mutable_timestamp()->set_raw_timestamp_micros(
+            NowTruncatedToMillis().count());
       }
 
-      auto status = row_transaction.AddToCell(add_to_cell, timestamp_override);
+      auto status = row_transaction.AddToCell(add_to_cell);
       if (!status.ok()) {
         return status;
       }
