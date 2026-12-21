@@ -261,16 +261,16 @@ Status InMemoryRowTransaction::DeleteFromColumn(
 }
 
 Status InMemoryRowTransaction::DeleteFromRow() {
-  bool row_existed;
+  bool row_existed = false;
   for (auto& column_family : utilities_) {
     auto deleted_columns = column_family.second->DeleteRow(row_key_);
 
     for (auto& column : deleted_columns) {
       for (auto& cell : column.second) {
-        RestoreValue restrore_value = {*column_family.second,
-                                       std::move(column.first), cell.timestamp,
-                                       std::move(cell.value)};
-        undo_.emplace(std::move(restrore_value));
+        RestoreValue restore_value = {*column_family.second,
+                                      std::move(column.first), cell.timestamp,
+                                      std::move(cell.value)};
+        undo_.emplace(std::move(restore_value));
         row_existed = true;
       }
     }
@@ -302,9 +302,8 @@ Status InMemoryRowTransaction::DeleteFromFamily(
                                       delete_from_family.family_name()));
   }
 
-  std::map<std::string, ColumnFamilyRow>::iterator column_family_row_it;
-  if (column_family_it->second->find(row_key_) ==
-      column_family_it->second->end()) {
+  auto ccf = column_family_it->second;
+  if (!ccf->RowKeyExists(row_key_)) {
     // The row does not exist
     return NotFoundError(
         "row key is not found in column family",
@@ -451,7 +450,7 @@ void InMemoryRowTransaction::Undo() {
       continue;
     }
 
-    // If we get here, there is an type of undo log that has not been
+    // If we get here, there is a type of undo log that has not been
     // implemented!
     std::abort();
   }
