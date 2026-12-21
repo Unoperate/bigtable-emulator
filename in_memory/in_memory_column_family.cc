@@ -14,12 +14,10 @@
 
 #include "in_memory/in_memory_column_family.h"
 #include "google/cloud/internal/big_endian.h"
-#include "google/cloud/internal/make_status.h"
 #include "google/cloud/status_or.h"
-#include "absl/strings/str_format.h"
 #include "absl/types/optional.h"
-#include "absl/types/variant.h"
 #include "cell_view.h"
+#include "column_family.h"
 #include "filter.h"
 #include "filtered_map.h"
 #include <google/bigtable/admin/v2/types.pb.h>
@@ -299,55 +297,14 @@ absl::optional<Cell> InMemoryColumnFamily::DeleteTimeStamp(
   return ret;
 }
 
-class FilteredInMemoryColumnFamilyStream::FilterApply {
- public:
-  explicit FilterApply(FilteredInMemoryColumnFamilyStream& parent)
-      : parent_(parent) {}
-
-  bool operator()(ColumnRange const& column_range) {
-    if (column_range.column_family == parent_.column_family_name_) {
-      parent_.column_ranges_.Intersect(column_range.range);
-    }
-    return true;
-  }
-
-  bool operator()(TimestampRange const& timestamp_range) {
-    parent_.timestamp_ranges_.Intersect(timestamp_range.range);
-    return true;
-  }
-
-  bool operator()(RowKeyRegex const& row_key_regex) {
-    parent_.row_regexes_.emplace_back(row_key_regex.regex);
-    return true;
-  }
-
-  bool operator()(FamilyNameRegex const&) { return false; }
-
-  bool operator()(ColumnRegex const& column_regex) {
-    parent_.column_regexes_.emplace_back(column_regex.regex);
-    return true;
-  }
-
- private:
-  FilteredInMemoryColumnFamilyStream& parent_;
-};
-
 FilteredInMemoryColumnFamilyStream::FilteredInMemoryColumnFamilyStream(
     InMemoryColumnFamily const& column_family, std::string column_family_name,
     std::shared_ptr<StringRangeSet const> row_set)
-    : column_family_name_(std::move(column_family_name)),
-      row_ranges_(std::move(row_set)),
-      column_ranges_(StringRangeSet::All()),
-      timestamp_ranges_(TimestampRangeSet::All()),
+    : FilteredColumnFamilyStream(std::move(column_family_name),
+                                 std::move(row_set)),
       rows_(StringRangeFilteredMapView<InMemoryColumnFamily>(column_family,
                                                              *row_ranges_),
             std::cref(row_regexes_)) {}
-
-bool FilteredInMemoryColumnFamilyStream::ApplyFilter(
-    InternalFilter const& internal_filter) {
-  assert(!initialized_);
-  return absl::visit(FilterApply(*this), internal_filter);
-}
 
 bool FilteredInMemoryColumnFamilyStream::HasValue() const {
   InitializeIfNeeded();
@@ -427,36 +384,11 @@ StatusOr<std::shared_ptr<InMemoryColumnFamily>>
 InMemoryColumnFamily::ConstructAggregateColumnFamily(
     google::bigtable::admin::v2::Type value_type) {
   auto cf = std::make_shared<InMemoryColumnFamily>();
-
-  if (value_type.has_aggregate_type()) {
-    auto const& aggregate_type = value_type.aggregate_type();
-    switch (aggregate_type.aggregator_case()) {
-      case google::bigtable::admin::v2::Type::Aggregate::kSum:
-        cf->update_cell_ = cf->SumUpdateCellBEInt64;
-        break;
-      case google::bigtable::admin::v2::Type::Aggregate::kMin:
-        cf->update_cell_ = cf->MinUpdateCellBEInt64;
-        break;
-      case google::bigtable::admin::v2::Type::Aggregate::kMax:
-        cf->update_cell_ = cf->MaxUpdateCellBEInt64;
-        break;
-      default:
-        return InvalidArgumentError(
-            "unsupported aggregation type",
-            GCP_ERROR_INFO().WithMetadata(
-                "aggregation case",
-                absl::StrFormat("%d", aggregate_type.aggregator_case())));
-    }
-
-    cf->value_type_ = std::move(value_type);
-
-    return cf;
+  auto status = cf->ChooseCellUpdateFunction(std::move(value_type));
+  if (!status.ok()) {
+    return status;
   }
-
-  return InvalidArgumentError(
-      "no aggregate type set in the supplied value_type",
-      GCP_ERROR_INFO().WithMetadata("supplied value type",
-                                    value_type.DebugString()));
+  return cf;
 }
 }  // namespace emulator
 }  // namespace bigtable

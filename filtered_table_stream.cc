@@ -14,10 +14,9 @@
 
 #include "filtered_table_stream.h"
 #include "absl/types/variant.h"
+#include "column_family.h"
 #include "filter.h"
-#include "in_memory/in_memory_column_family.h"
 #include "re2/re2.h"
-#include <cassert>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -35,9 +34,8 @@ bool FilteredTableStream::ApplyFilter(InternalFilter const& internal_filter) {
   // internal_filter is either FamilyNameRegex or ColumnRange
   for (auto stream_it = unfinished_streams_.begin();
        stream_it != unfinished_streams_.end();) {
-    auto* cf_stream = dynamic_cast<FilteredInMemoryColumnFamilyStream*>(
-        &(*stream_it)->impl());
-    assert(cf_stream);
+    auto* cf_stream =
+        static_cast<FilteredColumnFamilyStream*>(&(*stream_it)->impl());
 
     if ((absl::holds_alternative<FamilyNameRegex>(internal_filter) &&
          !re2::RE2::PartialMatch(
@@ -50,9 +48,7 @@ bool FilteredTableStream::ApplyFilter(InternalFilter const& internal_filter) {
       continue;
     }
 
-    if (absl::holds_alternative<ColumnRange>(internal_filter) &&
-        absl::get<ColumnRange>(internal_filter).column_family ==
-            cf_stream->column_family_name()) {
+    if (absl::holds_alternative<ColumnRange>(internal_filter)) {
       cf_stream->ApplyFilter(internal_filter);
     }
 
@@ -63,8 +59,7 @@ bool FilteredTableStream::ApplyFilter(InternalFilter const& internal_filter) {
 }
 
 std::vector<CellStream> FilteredTableStream::CreateCellStreams(
-    std::vector<std::unique_ptr<FilteredInMemoryColumnFamilyStream>>
-        cf_streams) {
+    std::vector<std::unique_ptr<FilteredColumnFamilyStream>> cf_streams) {
   std::vector<CellStream> res;
   res.reserve(cf_streams.size());
   for (auto& stream : cf_streams) {

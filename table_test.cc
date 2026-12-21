@@ -60,7 +60,7 @@ TEST(FilteredTableStream, EmptyColumnFamilies) {
       fam1, "fam1", std::make_unique<StringRangeSet>(StringRangeSet::All()));
   auto ffam2 = std::make_unique<FilteredInMemoryColumnFamilyStream>(
       fam2, "fam2", std::make_unique<StringRangeSet>(StringRangeSet::All()));
-  std::vector<std::unique_ptr<FilteredInMemoryColumnFamilyStream>> fams;
+  std::vector<std::unique_ptr<FilteredColumnFamilyStream>> fams;
   fams.emplace_back(std::move(ffam1));
   fams.emplace_back(std::move(ffam2));
   FilteredTableStream stream(std::move(fams));
@@ -78,7 +78,7 @@ TEST(FilteredTableStream, ColumnFamiliesAreFiltered) {
       fam1, "fam1", std::make_unique<StringRangeSet>(StringRangeSet::All()));
   auto ffam2 = std::make_unique<FilteredInMemoryColumnFamilyStream>(
       fam2, "fam2", std::make_unique<StringRangeSet>(StringRangeSet::All()));
-  std::vector<std::unique_ptr<FilteredInMemoryColumnFamilyStream>> fams;
+  std::vector<std::unique_ptr<FilteredColumnFamilyStream>> fams;
   fams.emplace_back(std::move(ffam1));
   fams.emplace_back(std::move(ffam2));
   FilteredTableStream stream(std::move(fams));
@@ -99,7 +99,7 @@ TEST(FilteredTableStream, OnlyRightFamilyColumnsAreFiltered) {
       fam1, "fam1", std::make_unique<StringRangeSet>(StringRangeSet::All()));
   auto ffam2 = std::make_unique<FilteredInMemoryColumnFamilyStream>(
       fam2, "fam2", std::make_unique<StringRangeSet>(StringRangeSet::All()));
-  std::vector<std::unique_ptr<FilteredInMemoryColumnFamilyStream>> fams;
+  std::vector<std::unique_ptr<FilteredColumnFamilyStream>> fams;
   fams.emplace_back(std::move(ffam1));
   fams.emplace_back(std::move(ffam2));
   FilteredTableStream stream(std::move(fams));
@@ -124,7 +124,7 @@ TEST(FilteredTableStream, OtherFiltersArePropagated) {
       fam1, "fam1", std::make_unique<StringRangeSet>(StringRangeSet::All()));
   auto ffam2 = std::make_unique<FilteredInMemoryColumnFamilyStream>(
       fam2, "fam2", std::make_unique<StringRangeSet>(StringRangeSet::All()));
-  std::vector<std::unique_ptr<FilteredInMemoryColumnFamilyStream>> fams;
+  std::vector<std::unique_ptr<FilteredColumnFamilyStream>> fams;
   fams.emplace_back(std::move(ffam1));
   fams.emplace_back(std::move(ffam2));
   FilteredTableStream stream(std::move(fams));
