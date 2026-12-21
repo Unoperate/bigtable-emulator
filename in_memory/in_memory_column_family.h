@@ -376,6 +376,10 @@ class InMemoryColumnFamily : public ColumnFamily {
 
   void RemoveAllDataFromColumnFamily() { rows_.clear(); };
 
+  std::unique_ptr<FilteredColumnFamilyStream> GetFilteredColumnFamilyStream(
+      std::shared_ptr<StringRangeSet const> row_set,
+      std::string column_family_name);
+
   bool RowKeyExists(std::string const& row_key) override {
     return this->find(row_key) != this->end();
   }

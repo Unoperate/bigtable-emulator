@@ -64,6 +64,35 @@ namespace emulator {
 
 namespace btadmin = ::google::bigtable::admin::v2;
 
+namespace {
+/// Holds `mu` for a data operation, shared or exclusive.
+class DataLock {
+ public:
+  DataLock(absl::Mutex& mu, bool shared) : mu_(mu), shared_(shared) {
+    if (shared_) {
+      mu_.ReaderLock();
+    } else {
+      mu_.Lock();
+    }
+  }
+
+  DataLock(DataLock const&) = delete;
+  DataLock& operator=(DataLock const&) = delete;
+
+  ~DataLock() {
+    if (shared_) {
+      mu_.ReaderUnlock();
+    } else {
+      mu_.Unlock();
+    }
+  }
+
+ private:
+  absl::Mutex& mu_;
+  bool shared_;
+};
+}  // anonymous namespace
+
 StatusOr<std::shared_ptr<Table>> Table::Create(
     google::bigtable::admin::v2::Table schema) {
   std::shared_ptr<Table> res(new Table);
@@ -79,7 +108,7 @@ Status Table::Construct(google::bigtable::admin::v2::Table schema) {
   // that luxury here, so we need to make sure that the changes performed in
   // this member function are reflected in other threads. The simplest way to do
   // this is the mutex.
-  std::lock_guard<std::mutex> lock(mu_);
+  absl::WriterMutexLock lock(&mu_);
   schema_ = std::move(schema);
   if (schema_.granularity() ==
       btadmin::Table::TIMESTAMP_GRANULARITY_UNSPECIFIED) {
@@ -106,146 +135,30 @@ Status Table::Construct(google::bigtable::admin::v2::Table schema) {
         GCP_ERROR_INFO().WithMetadata("schema", schema_.DebugString()));
   }
 
-  for (auto const& column_family_def : schema_.column_families()) {
-    absl::optional<google::bigtable::admin::v2::Type> opt_value_type =
-        absl::nullopt;
-
-    // Support for complex types (AddToCell aggregations, e.t.c.).
-    if (column_family_def.second.has_value_type()) {
-      opt_value_type = column_family_def.second.value_type();
-    }
-
-    if (opt_value_type.has_value()) {
-      auto cf = InMemoryColumnFamily::ConstructAggregateColumnFamily(
-          opt_value_type.value());
-      if (!cf) {
-        return cf.status();
-      }
-      column_families_.emplace(column_family_def.first, cf.value());
-    } else {
-      column_families_.emplace(column_family_def.first,
-                               std::make_shared<InMemoryColumnFamily>());
-    }
+  auto maybe_operations = InMemoryTableOperations::Create(schema_);
+  if (!maybe_operations) {
+    return maybe_operations.status();
   }
+  operations_ = *std::move(maybe_operations);
+  concurrent_data_operations_ = operations_->AllowsConcurrentDataOperations();
 
   return Status();
 }
 
-// NOLINTBEGIN(readability-function-cognitive-complexity)
 StatusOr<btadmin::Table> Table::ModifyColumnFamilies(
     btadmin::ModifyColumnFamiliesRequest const& request) {
   std::cout << "Modify column families: " << request.DebugString() << std::endl;
-  std::unique_lock<std::mutex> lock(mu_);
-  auto new_schema = schema_;
-  auto new_column_families = column_families_;
-  for (auto const& modification : request.modifications()) {
-    if (modification.drop()) {
-      if (IsDeleteProtectedNoLock()) {
-        return FailedPreconditionError(
-            "The table has deletion protection.",
-            GCP_ERROR_INFO().WithMetadata("modification",
-                                          modification.DebugString()));
-      }
-      if (new_column_families.erase(modification.id()) == 0) {
-        return NotFoundError("No such column family.",
-                             GCP_ERROR_INFO().WithMetadata(
-                                 "modification", modification.DebugString()));
-      }
-      if (new_schema.mutable_column_families()->erase(modification.id()) == 0) {
-        return InternalError("Column family with no schema.",
-                             GCP_ERROR_INFO().WithMetadata(
-                                 "modification", modification.DebugString()));
-      }
-    } else if (modification.has_update()) {
-      auto& cfs = *new_schema.mutable_column_families();
-      auto cf_it = cfs.find(modification.id());
-      if (cf_it == cfs.end()) {
-        return NotFoundError("No such column family.",
-                             GCP_ERROR_INFO().WithMetadata(
-                                 "modification", modification.DebugString()));
-      }
-
-      using google::protobuf::util::FieldMaskUtil;
-
-      using google::protobuf::util::FieldMaskUtil;
-      google::protobuf::FieldMask effective_mask;
-      if (modification.has_update_mask()) {
-        effective_mask = modification.update_mask();
-        if (!FieldMaskUtil::IsValidFieldMask<
-                google::bigtable::admin::v2::ColumnFamily>(effective_mask)) {
-          return InvalidArgumentError(
-              "Update mask is invalid.",
-              GCP_ERROR_INFO().WithMetadata("modification",
-                                            modification.DebugString()));
-        }
-      } else {
-        FieldMaskUtil::FromString("gc_rule", &effective_mask);
-        if (!FieldMaskUtil::IsValidFieldMask<
-                google::bigtable::admin::v2::ColumnFamily>(effective_mask)) {
-          return InternalError("Default update mask is invalid.",
-                               GCP_ERROR_INFO().WithMetadata(
-                                   "mask", effective_mask.DebugString()));
-        }
-      }
-
-      // Disallow the modification of the type of data stored in the
-      // column family (the aggregate type -- which is currently the
-      // only supported type -- can always be set during column family
-      // creation).
-      if (FieldMaskUtil::IsPathInFieldMask("value_type", effective_mask)) {
-        return InvalidArgumentError(
-            "The value_type cannot be changed after column family creation",
-            GCP_ERROR_INFO().WithMetadata("mask",
-                                          effective_mask.DebugString()));
-      }
-
-      FieldMaskUtil::MergeMessageTo(modification.update(), effective_mask,
-                                    FieldMaskUtil::MergeOptions(),
-                                    &(cf_it->second));
-    } else if (modification.has_create()) {
-      std::shared_ptr<InMemoryColumnFamily> cf;
-      // Have we been asked to create an aggregate column family?
-      if (modification.create().has_value_type()) {
-        auto value_type = modification.create().value_type();
-        auto maybe_cf =
-            InMemoryColumnFamily::ConstructAggregateColumnFamily(value_type);
-        if (!maybe_cf) {
-          return maybe_cf.status();
-        }
-        cf = std::move(maybe_cf.value());
-      } else {
-        cf = std::make_shared<InMemoryColumnFamily>();
-      }
-      if (!new_column_families.emplace(modification.id(), cf).second) {
-        return AlreadyExistsError(
-            "Column family already exists.",
-            GCP_ERROR_INFO().WithMetadata("modification",
-                                          modification.DebugString()));
-      }
-      if (!new_schema.mutable_column_families()
-               ->emplace(modification.id(), modification.create())
-               .second) {
-        return InternalError("Column family with schema but no data.",
-                             GCP_ERROR_INFO().WithMetadata(
-                                 "modification", modification.DebugString()));
-      }
-    } else {
-      return UnimplementedError(
-          "Unsupported modification.",
-          GCP_ERROR_INFO().WithMetadata("modification",
-                                        modification.DebugString()));
-    }
+  absl::WriterMutexLock lock(&mu_);
+  auto maybe_new_schema = operations_->ModifyColumnFamilies(request, schema_);
+  if (!maybe_new_schema) {
+    return maybe_new_schema.status();
   }
-  // Defer destroying potentially large objects to after releasing the lock.
-  column_families_.swap(new_column_families);
-  schema_ = new_schema;
-  lock.unlock();
-  return new_schema;
+  schema_ = *maybe_new_schema;
+  return *std::move(maybe_new_schema);
 }
-// NOLINTEND(readability-function-cognitive-complexity)
 
 google::bigtable::admin::v2::Table Table::GetSchema() const {
-  std::lock_guard<std::mutex> lock(mu_);
+  absl::ReaderMutexLock lock(&mu_);
   return schema_;
 }
 
@@ -274,14 +187,20 @@ Status Table::Update(google::bigtable::admin::v2::Table const& new_schema,
         "Update mask contains disallowed fields.",
         GCP_ERROR_INFO().WithMetadata("mask", disallowed_mask.DebugString()));
   }
-  std::lock_guard<std::mutex> lock(mu_);
+  absl::WriterMutexLock lock(&mu_);
+  auto updated_schema = schema_;
   FieldMaskUtil::MergeMessageTo(new_schema, to_update,
-                                FieldMaskUtil::MergeOptions(), &schema_);
+                                FieldMaskUtil::MergeOptions(), &updated_schema);
+  auto s = operations_->UpdateTable(updated_schema);
+  if (!s.ok()) {
+    return s;
+  }
+  schema_ = std::move(updated_schema);
   return Status();
 }
 
 Status Table::MutateRow(google::bigtable::v2::MutateRowRequest const& request) {
-  std::lock_guard<std::mutex> lock(mu_);
+  DataLock lock(mu_, concurrent_data_operations_);
 
   return DoMutationsWithPossibleRollback(request.row_key(),
                                          request.mutations());
@@ -298,7 +217,7 @@ Status Table::MutateRows(
 
     Status status;
     {
-      std::lock_guard<std::mutex> lock(mu_);
+      DataLock lock(mu_, concurrent_data_operations_);
       status =
           DoMutationsWithPossibleRollback(entry.row_key(), entry.mutations());
     }
@@ -415,7 +334,11 @@ Status Table::DoMutationsWithPossibleRollback(
                                       absl::StrFormat("%zu", row_key.size())));
   }
 
-  InMemoryRowTransaction row_transaction(this->get(), row_key);
+  auto maybe_row_transaction = operations_->NewRowTransaction(row_key);
+  if (!maybe_row_transaction) {
+    return maybe_row_transaction.status();
+  }
+  auto& row_transaction = **maybe_row_transaction;
 
   auto status = ApplyMutations(row_transaction, mutations);
   if (!status.ok()) {
@@ -426,28 +349,6 @@ Status Table::DoMutationsWithPossibleRollback(
   // commit and return which will prevent the destructor from undoing
   // the transaction.
   return row_transaction.Commit();
-}
-
-StatusOr<CellStream> Table::CreateCellStream(
-    std::shared_ptr<StringRangeSet> range_set,
-    absl::optional<google::bigtable::v2::RowFilter> maybe_row_filter) const {
-  auto table_stream_ctor = [range_set = std::move(range_set), this] {
-    std::vector<std::unique_ptr<FilteredColumnFamilyStream>> per_cf_streams;
-    per_cf_streams.reserve(column_families_.size());
-    for (auto const& column_family : column_families_) {
-      per_cf_streams.emplace_back(
-          std::make_unique<FilteredInMemoryColumnFamilyStream>(
-              *column_family.second, column_family.first, range_set));
-    }
-    return CellStream(
-        std::make_unique<FilteredTableStream>(std::move(per_cf_streams)));
-  };
-
-  if (maybe_row_filter.has_value()) {
-    return CreateFilter(maybe_row_filter.value(), table_stream_ctor);
-  }
-
-  return table_stream_ctor();
 }
 
 StatusOr<StringRangeSet> CreateStringRangeSet(
@@ -486,7 +387,7 @@ StatusOr<StringRangeSet> CreateStringRangeSet(
 StatusOr<google::bigtable::v2::CheckAndMutateRowResponse>
 Table::CheckAndMutateRow(
     google::bigtable::v2::CheckAndMutateRowRequest const& request) {
-  std::lock_guard<std::mutex> lock(mu_);
+  DataLock lock(mu_, concurrent_data_operations_);
 
   auto const& row_key = request.row_key();
 
@@ -514,7 +415,11 @@ Table::CheckAndMutateRow(
                                       request.DebugString()));
   }
 
-  InMemoryRowTransaction row_transaction(this->get(), row_key);
+  auto maybe_row_transaction = operations_->NewRowTransaction(row_key);
+  if (!maybe_row_transaction) {
+    return maybe_row_transaction.status();
+  }
+  auto& row_transaction = **maybe_row_transaction;
 
   absl::optional<google::bigtable::v2::RowFilter> predicate;
   if (request.has_predicate_filter()) {
@@ -560,13 +465,14 @@ Status Table::ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
   } else {
     row_set = std::make_shared<StringRangeSet>(StringRangeSet::All());
   }
-  std::lock_guard<std::mutex> lock(mu_);
+  DataLock lock(mu_, concurrent_data_operations_);
 
   StatusOr<CellStream> maybe_stream;
   if (request.has_filter()) {
-    maybe_stream = CreateCellStream(row_set, std::move(request.filter()));
+    maybe_stream =
+        operations_->CreateCellStream(row_set, std::move(request.filter()));
   } else {
-    maybe_stream = CreateCellStream(row_set, absl::nullopt);
+    maybe_stream = operations_->CreateCellStream(row_set, absl::nullopt);
   }
 
   if (!maybe_stream) {
@@ -613,7 +519,7 @@ Status Table::ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
 }
 
 bool Table::IsDeleteProtected() const {
-  std::lock_guard<std::mutex> lock(mu_);
+  absl::ReaderMutexLock lock(&mu_);
   return IsDeleteProtectedNoLock();
 }
 
@@ -622,136 +528,36 @@ bool Table::IsDeleteProtectedNoLock() const {
 }
 
 Status Table::SampleRowKeys(
-    double pass_probability,
-    grpc::ServerWriter<google::bigtable::v2::SampleRowKeysResponse>* writer) {
-  if (pass_probability <= 0.0) {
-    return InvalidArgumentError(
-        "The sampling probabality must be positive",
-        GCP_ERROR_INFO().WithMetadata("provided sampling probability",
-                                      absl::StrFormat("%f", pass_probability)));
+    grpc::ServerWriter<google::bigtable::v2::SampleRowKeysResponse>* writer)
+    const {
+  // TODO(prawilny): fix this.
+  absl::WriterMutexLock lock(&mu_);
+
+  auto maybe_samples = operations_->SampleRowKeys();
+  if (!maybe_samples) {
+    return maybe_samples.status();
   }
+  auto& samples = *maybe_samples;
 
-  auto sample_every =
-      static_cast<std::uint64_t>(std::ceil(1.0 / pass_probability));
-
-  std::lock_guard<std::mutex> lock(mu_);
-
-  // First, stream all rows and cells and compute the offsets.
-  auto all_rows_set = std::make_shared<StringRangeSet>(StringRangeSet::All());
-  auto maybe_all_rows_stream = CreateCellStream(all_rows_set, absl::nullopt);
-  if (!maybe_all_rows_stream) {
-    return maybe_all_rows_stream.status();
-  }
-
-  auto& stream = *maybe_all_rows_stream;
-
-  absl::optional<std::string> first_row_key;
-  // The first row read will be used as a constant estimate of row
-  // sizes. If we are sampling 1/n rows, the value added to the offset
-  // (which is to be regarded as the size of all the rows before the
-  // sampled one) will be (n * row_size_estimate).
-  //
-  // That is every time a row is sampled, we do: offset += (n *
-  // row_size_estimate).
-  std::size_t row_size_estimate = 0;
-
-  for (; stream; ++stream) {
-    if (first_row_key.has_value() &&
-        stream->row_key() != first_row_key.value()) {
-      break;
+  for (std::size_t i = 0; i != samples.size(); ++i) {
+    google::bigtable::v2::SampleRowKeysResponse resp;
+    resp.set_row_key(std::move(samples[i].row_key));
+    resp.set_offset_bytes(samples[i].offset_bytes);
+    if (i + 1 == samples.size()) {
+      auto opts = grpc::WriteOptions();
+      opts.set_last_message();
+      writer->WriteLast(std::move(resp), opts);
+    } else {
+      writer->Write(std::move(resp));
     }
-
-    first_row_key = stream->row_key();
-
-    row_size_estimate += stream->row_key().size();
-    row_size_estimate += stream->column_qualifier().size();
-    row_size_estimate += stream->value().size();
-    row_size_estimate += sizeof(stream->timestamp());
   }
-
-  if (!first_row_key.has_value()) {
-    // No rows in the table
-    google::bigtable::v2::SampleRowKeysResponse resp;
-    resp.set_row_key("");
-    resp.set_offset_bytes(0);
-
-    auto opts = grpc::WriteOptions();
-    opts.set_last_message();
-
-    writer->WriteLast(std::move(resp), opts);
-    return Status();
-  }
-
-  std::int64_t offset_delta = sample_every * row_size_estimate;
-
-  google::bigtable::v2::RowFilter sample_filter;
-  sample_filter.set_row_sample_filter(pass_probability);
-
-  auto maybe_stream = CreateCellStream(all_rows_set, sample_filter);
-  if (!maybe_stream) {
-    return maybe_stream.status();
-  }
-
-  auto& sampled_stream = *maybe_stream;
-
-  std::int64_t offset = 0;
-
-  bool wrote_a_sample;
-
-  for (; sampled_stream; sampled_stream.Next(NextMode::kRow)) {
-    google::bigtable::v2::SampleRowKeysResponse resp;
-    offset += offset_delta;
-    resp.set_row_key(sampled_stream->row_key());
-    resp.set_offset_bytes(offset);
-
-    writer->Write(std::move(resp));
-
-    wrote_a_sample = true;
-  }
-
-  // Cloud bigtable client tests expect that, if they populated the
-  // table with at least one row, then at least one row sample is
-  // returned.
-  //
-  // In such a case, return any string that represents the last key,
-  // and an offset that is the estimated row size * the number of rows
-  // in the largest column family. We can return any string because
-  // the keys returned need not be in the table. See the proto
-  // specification.
-  if (!wrote_a_sample) {
-    std::size_t row_count_estimate = 0;
-
-    for (auto const& cf : *get()) {
-      if (cf.second->size() > row_count_estimate) {
-        row_count_estimate = cf.second->size();
-      }
-    }
-
-    std::int64_t this_offset = row_count_estimate * row_size_estimate;
-
-    google::bigtable::v2::SampleRowKeysResponse resp;
-    resp.set_row_key("last_key");
-    resp.set_offset_bytes(this_offset);
-    writer->Write(std::move(resp));
-
-    offset += this_offset;
-  }
-
-  google::bigtable::v2::SampleRowKeysResponse resp;
-  resp.set_row_key("");
-  // Client test code expects offset_bytes to be strictly
-  // increasing.
-  resp.set_offset_bytes(offset + 1);
-  auto opts = grpc::WriteOptions();
-  opts.set_last_message();
-  writer->WriteLast(std::move(resp), opts);
 
   return Status();
 }
 
 Status Table::DropRowRange(
     ::google::bigtable::admin::v2::DropRowRangeRequest const& request) {
-  std::lock_guard<std::mutex> lock(mu_);
+  absl::WriterMutexLock lock(&mu_);
 
   if (!request.has_row_key_prefix() &&
       !request.has_delete_all_data_from_table()) {
@@ -762,11 +568,7 @@ Status Table::DropRowRange(
   }
 
   if (request.has_delete_all_data_from_table()) {
-    for (auto& column_family : column_families_) {
-      column_family.second->RemoveAllDataFromColumnFamily();
-    }
-
-    return Status();
+    return operations_->RemoveAllDataFromColumnFamilies();
   }
 
   auto const& row_key_prefix = request.row_key_prefix();
@@ -784,18 +586,7 @@ Status Table::DropRowRange(
                                       request.DebugString()));
   }
 
-  for (auto& cf : column_families_) {
-    for (auto row_it = cf.second->lower_bound(row_key_prefix);
-         row_it != cf.second->end();) {
-      if (absl::StartsWith(row_it->first, row_key_prefix)) {
-        row_it = cf.second->erase(row_it);
-      } else {
-        break;
-      }
-    }
-  }
-
-  return Status();
+  return operations_->DropRowRange(row_key_prefix);
 }
 
 StatusOr<::google::bigtable::v2::ReadModifyWriteRowResponse>
@@ -808,9 +599,14 @@ Table::ReadModifyWriteRow(
             "row_key size", absl::StrFormat("%zu", request.row_key().size())));
   }
 
-  std::lock_guard<std::mutex> lock(mu_);
+  DataLock lock(mu_, concurrent_data_operations_);
 
-  InMemoryRowTransaction row_transaction(this->get(), request.row_key());
+  auto maybe_row_transaction =
+      operations_->NewRowTransaction(request.row_key());
+  if (!maybe_row_transaction) {
+    return maybe_row_transaction.status();
+  }
+  auto& row_transaction = **maybe_row_transaction;
 
   auto maybe_response = row_transaction.ReadModifyWriteRow(request);
   if (!maybe_response) {
@@ -823,33 +619,6 @@ Table::ReadModifyWriteRow(
   }
 
   return std::move(maybe_response.value());
-}
-
-google::bigtable::v2::ReadModifyWriteRowResponse
-FamiliesToReadModifyWriteResponse(
-    std::string const& row_key,
-    std::map<std::string, InMemoryColumnFamily> const& families) {
-  google::bigtable::v2::ReadModifyWriteRowResponse resp;
-  auto* row = resp.mutable_row();
-  row->set_key(row_key);
-
-  for (auto const& fam : families) {
-    auto* family = row->add_families();
-    family->set_name(fam.first);
-    for (auto const& r : fam.second) {
-      for (auto const& cfr : r.second) {
-        auto* col = family->add_columns();
-        col->set_qualifier(cfr.first);
-        for (auto const& cr : cfr.second) {
-          auto* cell = col->add_cells();
-          cell->set_timestamp_micros(cr.first.count());
-          cell->set_value(std::move(cr.second));
-        }
-      }
-    }
-  }
-
-  return resp;
 }
 
 }  // namespace emulator

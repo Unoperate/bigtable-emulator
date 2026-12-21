@@ -17,13 +17,14 @@
 
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
+#include "absl/synchronization/mutex.h"
 #include "absl/types/optional.h"
 #include "absl/types/variant.h"
 #include "filter.h"
 #include "google/protobuf/repeated_ptr_field.h"
-#include "in_memory/in_memory_column_family.h"
 #include "range_set.h"
 #include "row_streamer.h"
+#include "table_operations.h"
 #include <google/bigtable/admin/v2/bigtable_table_admin.pb.h>
 #include <google/bigtable/admin/v2/table.pb.h>
 #include <google/bigtable/v2/bigtable.pb.h>
@@ -46,7 +47,7 @@ namespace bigtable {
 namespace emulator {
 
 /// Objects of this class represent Bigtable tables.
-class Table : public std::enable_shared_from_this<Table> {
+class Table {
  public:
   static StatusOr<std::shared_ptr<Table>> Create(
       google::bigtable::admin::v2::Table schema);
@@ -69,10 +70,6 @@ class Table : public std::enable_shared_from_this<Table> {
       google::bigtable::v2::MutateRowsRequest const& request,
       grpc::ServerWriter<google::bigtable::v2::MutateRowsResponse>* writer);
 
-  StatusOr<CellStream> CreateCellStream(
-      std::shared_ptr<StringRangeSet> range_set,
-      absl::optional<google::bigtable::v2::RowFilter>) const;
-
   Status ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
                   RowStreamer& row_streamer) const;
 
@@ -80,35 +77,20 @@ class Table : public std::enable_shared_from_this<Table> {
   ReadModifyWriteRow(
       google::bigtable::v2::ReadModifyWriteRowRequest const& request);
 
-  std::map<std::string, std::shared_ptr<InMemoryColumnFamily>>::iterator
-  begin() {
-    return column_families_.begin();
-  }
-  std::map<std::string, std::shared_ptr<InMemoryColumnFamily>>::iterator end() {
-    return column_families_.end();
-  }
-  std::map<std::string, std::shared_ptr<InMemoryColumnFamily>>::iterator find(
-      std::string const& column_family) {
-    return column_families_.find(column_family);
-  }
-
   Status SampleRowKeys(
-      double pass_probability,
-      grpc::ServerWriter<google::bigtable::v2::SampleRowKeysResponse>* writer);
-
-  std::shared_ptr<Table> get() { return shared_from_this(); }
+      grpc::ServerWriter<google::bigtable::v2::SampleRowKeysResponse>* writer)
+      const;
 
   Status DropRowRange(
       ::google::bigtable::admin::v2::DropRowRangeRequest const& request);
 
+  // TODO(prawilny): make it follow appropriate convention so that nobody uses
+  // it by accident. For testing only
+  TableOperations* GetUtilities() { return operations_.get(); }
+
  private:
   Table() = default;
-  friend class RowSetIterator;
-  friend class InMemoryRowTransaction;
 
-  template <typename MESSAGE>
-  StatusOr<std::reference_wrapper<InMemoryColumnFamily>> FindColumnFamily(
-      MESSAGE const& message) const;
   bool IsDeleteProtectedNoLock() const;
   Status Construct(google::bigtable::admin::v2::Table schema);
   Status DoMutationsWithPossibleRollback(
@@ -116,27 +98,14 @@ class Table : public std::enable_shared_from_this<Table> {
       google::protobuf::RepeatedPtrField<google::bigtable::v2::Mutation> const&
           mutations);
 
-  mutable std::mutex mu_;
+  bool concurrent_data_operations_ = false;
+
+  /// Data operations take it shared only if the backend allows concurrent
+  /// data operations; admin operations take it exclusive.
+  mutable absl::Mutex mu_;
   google::bigtable::admin::v2::Table schema_;
-  std::map<std::string, std::shared_ptr<InMemoryColumnFamily>> column_families_;
+  std::unique_ptr<TableOperations> operations_;
 };
-
-template <typename MESSAGE>
-StatusOr<std::reference_wrapper<InMemoryColumnFamily>> Table::FindColumnFamily(
-    MESSAGE const& message) const {
-  auto column_family_it = column_families_.find(message.family_name());
-  if (column_family_it == column_families_.end()) {
-    return NotFoundError(
-        "No such column family.",
-        GCP_ERROR_INFO().WithMetadata("mutation", message.DebugString()));
-  }
-  return std::ref(*column_family_it->second);
-}
-
-google::bigtable::v2::ReadModifyWriteRowResponse
-FamiliesToReadModifyWriteResponse(
-    std::string const& row_key,
-    std::map<std::string, InMemoryColumnFamily> const& families);
 
 }  // namespace emulator
 }  // namespace bigtable

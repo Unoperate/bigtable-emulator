@@ -297,6 +297,14 @@ absl::optional<Cell> InMemoryColumnFamily::DeleteTimeStamp(
   return ret;
 }
 
+std::unique_ptr<FilteredColumnFamilyStream>
+InMemoryColumnFamily::GetFilteredColumnFamilyStream(
+    std::shared_ptr<StringRangeSet const> row_set,
+    std::string column_family_name) {
+  return std::make_unique<FilteredInMemoryColumnFamilyStream>(
+      *this, std::move(column_family_name), std::move(row_set));
+}
+
 FilteredInMemoryColumnFamilyStream::FilteredInMemoryColumnFamilyStream(
     InMemoryColumnFamily const& column_family, std::string column_family_name,
     std::shared_ptr<StringRangeSet const> row_set)

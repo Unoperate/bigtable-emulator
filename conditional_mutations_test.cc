@@ -1,12 +1,13 @@
-#include "table.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "google/cloud/testing_util/status_matchers.h"
+#include "absl/strings/str_format.h"
+#include "in_memory/in_memory_backend.h"
+#include "table.h"
 #include <google/bigtable/admin/v2/table.pb.h>
 #include <google/bigtable/v2/bigtable.pb.h>
 #include <google/bigtable/v2/data.pb.h>
-#include "absl/strings/str_format.h"
 #include <gtest/gtest.h>
 #include <chrono>
 #include <cstdint>
@@ -42,8 +43,10 @@ Status HasCell(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
                std::string const& column_family, std::string const& row_key,
                std::string const& column_qualifier, int64_t timestamp_micros,
                std::string const& value) {
-  auto column_family_it = table->find(column_family);
-  if (column_family_it == table->end()) {
+  auto* utilities =
+      static_cast<InMemoryTableOperations*>(table->GetUtilities());
+  auto column_family_it = utilities->find(column_family);
+  if (column_family_it == utilities->end()) {
     return NotFoundError(
         "column family not found in table",
         GCP_ERROR_INFO().WithMetadata("column family", column_family));
