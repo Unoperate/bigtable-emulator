@@ -42,16 +42,15 @@ ABSL_FLAG(std::uint16_t, port, 8888,
 
 int main(int argc, char* argv[]) {
   absl::SetProgramUsageMessage(
-      absl::StrCat("Usage: %s -h <host> -p <port>", argv[0]));
+      absl::StrCat("Usage: ", argv[0], " --host=<host> --port=<port>"));
   absl::ParseCommandLine(argc, argv);
 
   auto maybe_server =
       google::cloud::bigtable::emulator::CreateDefaultEmulatorServer(
           absl::GetFlag(FLAGS_host), absl::GetFlag(FLAGS_port));
   if (!maybe_server) {
-    std::cerr << "CreateDefaultEmulatorServer() failed. See logs for "
-                 "possible reason"
-              << std::endl;
+    std::cerr << "CreateDefaultEmulatorServer() failed: "
+              << maybe_server.status() << std::endl;
     return 1;
   }
 
