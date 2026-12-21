@@ -314,7 +314,7 @@ Status Table::DoMutationsWithPossibleRollback(
     if (mutation.has_set_cell()) {
       auto const& set_cell = mutation.set_cell();
 
-      absl::optional<std::chrono::milliseconds> timestamp_override =
+      absl::optional<std::chrono::microseconds> timestamp_override =
           absl::nullopt;
 
       if (set_cell.timestamp_micros() < -1) {
@@ -324,9 +324,7 @@ Status Table::DoMutationsWithPossibleRollback(
       }
 
       if (set_cell.timestamp_micros() == -1) {
-        timestamp_override.emplace(
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::system_clock::now().time_since_epoch()));
+        timestamp_override.emplace(NowTruncatedToMillis());
       }
 
       auto status = row_transaction.SetCell(set_cell, timestamp_override);
@@ -336,10 +334,10 @@ Status Table::DoMutationsWithPossibleRollback(
     } else if (mutation.has_add_to_cell()) {
       auto const& add_to_cell = mutation.add_to_cell();
 
-      absl::optional<std::chrono::milliseconds> timestamp_override =
+      absl::optional<std::chrono::microseconds> timestamp_override =
           absl::nullopt;
 
-      std::chrono::milliseconds timestamp = std::chrono::milliseconds::zero();
+      std::chrono::microseconds timestamp = std::chrono::microseconds::zero();
 
       if (add_to_cell.has_timestamp() &&
           add_to_cell.timestamp().has_raw_timestamp_micros()) {
@@ -349,9 +347,8 @@ Status Table::DoMutationsWithPossibleRollback(
       }
 
       // If no valid timestamp is provided, override with the system time.
-      if (timestamp <= std::chrono::milliseconds::zero()) {
-        timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch());
+      if (timestamp <= std::chrono::microseconds::zero()) {
+        timestamp = NowTruncatedToMillis();
         timestamp_override.emplace(std::move(timestamp));
       }
 
@@ -848,7 +845,7 @@ Table::ReadModifyWriteRow(
 // NOLINTBEGIN(readability-convert-member-functions-to-static)
 Status RowTransaction::AddToCell(
     ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
-    absl::optional<std::chrono::milliseconds> timestamp_override) {
+    absl::optional<std::chrono::microseconds> timestamp_override) {
   auto status = table_->FindColumnFamily(add_to_cell);
   if (!status.ok()) {
     return status.status();
@@ -907,7 +904,7 @@ Status RowTransaction::AddToCell(
   auto value = google::cloud::internal::EncodeBigEndian(int64_input);
   auto row_key = row_key_;
 
-  std::chrono::milliseconds ts_ms;
+  std::chrono::microseconds ts_ms;
   if (timestamp_override.has_value()) {
     ts_ms = timestamp_override.value();
   } else {
@@ -957,16 +954,11 @@ Status RowTransaction::DeleteFromColumn(
     return maybe_column_family.status();
   }
 
-  // We need to check if the given timerange is empty or reversed, but
-  // only up to the server's time accuracy (in our case, milliseconds)
-  // - For example a time range of [1000, 1200] would be empty.
   if (delete_from_column.has_time_range()) {
-    auto start = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::microseconds(
-            delete_from_column.time_range().start_timestamp_micros()));
-    auto end = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::microseconds(
-            delete_from_column.time_range().end_timestamp_micros()));
+    auto const start = std::chrono::microseconds(
+        delete_from_column.time_range().start_timestamp_micros());
+    auto const end = std::chrono::microseconds(
+        delete_from_column.time_range().end_timestamp_micros());
 
     // An end timestamp micros of 0 is to be interpreted as infinity,
     // so we allow that.
@@ -974,8 +966,7 @@ Status RowTransaction::DeleteFromColumn(
         delete_from_column.time_range().end_timestamp_micros() != 0) {
       return InvalidArgumentError(
           "empty or reversed time range: the end timestamp must be more than "
-          "the start timestamp when they are truncated to the server's time "
-          "precision (milliseconds)",
+          "the start timestamp",
           GCP_ERROR_INFO().WithMetadata("delete_from_column proto",
                                         delete_from_column.DebugString()));
     }
@@ -1068,7 +1059,7 @@ Status RowTransaction::DeleteFromFamily(
 // the server time in case a timestamp <= 0 is provided.
 Status RowTransaction::SetCell(
     ::google::bigtable::v2::Mutation_SetCell const& set_cell,
-    absl::optional<std::chrono::milliseconds> timestamp_override) {
+    absl::optional<std::chrono::microseconds> timestamp_override) {
   auto maybe_column_family = table_->FindColumnFamily(set_cell);
   if (!maybe_column_family) {
     return maybe_column_family.status();
@@ -1076,8 +1067,9 @@ Status RowTransaction::SetCell(
 
   auto& column_family = maybe_column_family->get();
 
-  auto timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::microseconds(set_cell.timestamp_micros()));
+  std::chrono::microseconds timestamp =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::microseconds(set_cell.timestamp_micros()));
 
   if (timestamp_override.has_value()) {
     timestamp = timestamp_override.value();
@@ -1147,9 +1139,7 @@ FamiliesToReadModifyWriteResponse(
         col->set_qualifier(cfr.first);
         for (auto const& cr : cfr.second) {
           auto* cell = col->add_cells();
-          cell->set_timestamp_micros(
-              std::chrono::duration_cast<std::chrono::microseconds>(cr.first)
-                  .count());
+          cell->set_timestamp_micros(cr.first.count());
           cell->set_value(std::move(cr.second));
         }
       }

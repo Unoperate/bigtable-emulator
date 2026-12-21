@@ -38,7 +38,10 @@ std::string DumpStream(AbstractCellStreamImpl& stream,
   for (; stream.HasValue(); stream.Next(next_mode)) {
     auto const& cell = stream.Value();
     ss << cell.row_key() << " " << cell.column_family() << ":"
-       << cell.column_qualifier() << " @" << cell.timestamp().count()
+       << cell.column_qualifier() << " @"
+       << std::chrono::duration_cast<std::chrono::milliseconds>(
+              cell.timestamp())
+              .count()
        << "ms: " << cell.value() << std::endl;
   }
   return ss.str();

@@ -217,7 +217,7 @@ Status HasColumn(
   return Status();
 }
 
-StatusOr<std::map<std::chrono::milliseconds, std::string>> GetColumn(
+StatusOr<std::map<std::chrono::microseconds, std::string>> GetColumn(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& column_family, std::string const& row_key,
     std::string const& column_qualifier) {
@@ -245,7 +245,7 @@ StatusOr<std::map<std::chrono::milliseconds, std::string>> GetColumn(
         GCP_ERROR_INFO().WithMetadata("column qualifier", column_qualifier));
   }
 
-  std::map<std::chrono::milliseconds, std::string> ret(
+  std::map<std::chrono::microseconds, std::string> ret(
       column_row_it->second.begin(), column_row_it->second.end());
 
   return ret;

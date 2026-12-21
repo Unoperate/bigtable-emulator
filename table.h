@@ -127,14 +127,14 @@ class Table : public std::enable_shared_from_this<Table> {
 struct RestoreValue {
   ColumnFamily& column_family;
   std::string column_qualifier;
-  std::chrono::milliseconds timestamp;
+  std::chrono::microseconds timestamp;
   std::string value;
 };
 
 struct DeleteValue {
   ColumnFamily& column_family;
   std::string column_qualifier;
-  std::chrono::milliseconds timestamp;
+  std::chrono::microseconds timestamp;
 };
 
 class RowTransaction {
@@ -158,11 +158,11 @@ class RowTransaction {
   // set_cell.timestamp. The override is used to set the timestamp to
   // the server time in case a timestamp <= 0 is provided.
   Status SetCell(::google::bigtable::v2::Mutation_SetCell const& set_cell,
-                 absl::optional<std::chrono::milliseconds> timestamp_override =
+                 absl::optional<std::chrono::microseconds> timestamp_override =
                      absl::nullopt);
   Status AddToCell(
       ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
-      absl::optional<std::chrono::milliseconds> timestamp_override);
+      absl::optional<std::chrono::microseconds> timestamp_override);
   Status MergeToCell(
       ::google::bigtable::v2::Mutation_MergeToCell const& merge_to_cell);
   Status DeleteFromColumn(
