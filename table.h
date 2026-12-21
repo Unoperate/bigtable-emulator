@@ -18,11 +18,6 @@
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/synchronization/mutex.h"
-#include "absl/types/optional.h"
-#include "absl/types/variant.h"
-#include "filter.h"
-#include "google/protobuf/repeated_ptr_field.h"
-#include "range_set.h"
 #include "row_streamer.h"
 #include "table_operations.h"
 #include <google/bigtable/admin/v2/bigtable_table_admin.pb.h>
@@ -32,15 +27,8 @@
 #include <google/protobuf/field_mask.pb.h>
 #include <grpcpp/support/sync_stream.h>
 #include <atomic>
-#include <chrono>
-#include <functional>
-#include <map>
 #include <memory>
-#include <mutex>
-#include <stack>
 #include <string>
-#include <utility>
-#include <vector>
 
 namespace google {
 namespace cloud {

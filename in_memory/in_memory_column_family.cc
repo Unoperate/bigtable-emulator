@@ -14,17 +14,19 @@
 
 #include "in_memory/in_memory_column_family.h"
 #include "google/cloud/internal/big_endian.h"
+#include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/throw_delegate.h"
 #include "google/cloud/status_or.h"
-#include "absl/types/optional.h"
+#include "absl/strings/str_format.h"
 #include "cell_view.h"
 #include "column_family.h"
 #include "filter.h"
 #include "filtered_map.h"
+#include "range_set.h"
 #include <google/bigtable/admin/v2/types.pb.h>
 #include <google/bigtable/v2/data.pb.h>
 #include <cassert>
 #include <chrono>
-#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -333,13 +335,13 @@ bool FilteredInMemoryColumnFamilyStream::Next(NextMode mode) {
   assert(cell_it_.value() != cells_.value().end());
 
   if (mode == NextMode::kCell) {
-    ++(cell_it_.value());
+    ++cell_it_.value();
     if (cell_it_.value() != cells_.value().end()) {
       return true;
     }
   }
   if (mode == NextMode::kCell || mode == NextMode::kColumn) {
-    ++(column_it_.value());
+    ++column_it_.value();
     if (PointToFirstCellAfterColumnChange()) {
       return true;
     }
@@ -359,7 +361,7 @@ void FilteredInMemoryColumnFamilyStream::InitializeIfNeeded() const {
 
 bool FilteredInMemoryColumnFamilyStream::PointToFirstCellAfterColumnChange()
     const {
-  for (; column_it_.value() != columns_.value().end(); ++(column_it_.value())) {
+  for (; column_it_.value() != columns_.value().end(); ++column_it_.value()) {
     cells_ = TimestampRangeFilteredMapView<ColumnRow>(
         column_it_.value()->second, timestamp_ranges_);
     cell_it_ = cells_.value().begin();
@@ -395,6 +397,7 @@ InMemoryColumnFamily::ConstructAggregateColumnFamily(
   }
   return cf;
 }
+
 }  // namespace emulator
 }  // namespace bigtable
 }  // namespace cloud

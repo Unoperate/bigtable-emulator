@@ -13,45 +13,32 @@
 // limitations under the License.
 
 #include "table.h"
-#include "google/cloud/internal/big_endian.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
-#include "absl/strings/match.h"
 #include "absl/strings/str_format.h"
-#include "absl/types/optional.h"
-#include "absl/types/variant.h"
 #include "bigtable_limits.h"
+#include "column_family.h"
 #include "filter.h"
-#include "filtered_table_stream.h"
 #include "google/protobuf/util/field_mask_util.h"
 #include "range_set.h"
-#include "re2/re2.h"
 #include "row_streamer.h"
+#include "table_operations.h"
 #include "to_grpc_status.h"
 #include <google/bigtable/admin/v2/bigtable_table_admin.pb.h>
 #include <google/bigtable/admin/v2/table.pb.h>
-#include <google/bigtable/admin/v2/types.pb.h>
 #include <google/bigtable/v2/bigtable.pb.h>
 #include <google/bigtable/v2/data.pb.h>
 #include <google/protobuf/field_mask.pb.h>
 #include <grpcpp/support/sync_stream.h>
-#include <cassert>
 #include <chrono>
-#include <climits>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
-#include <functional>
-#include <map>
+#include <initializer_list>
 #include <memory>
-#include <mutex>
-#include <stack>
 #include <string>
-#include <type_traits>
 #include <utility>
-#include <vector>
 
 namespace google {
 namespace cloud {
