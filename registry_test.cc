@@ -123,6 +123,71 @@ class RegistryTest : public ::testing::Test {
   std::shared_ptr<Registry> registry_;
 };
 
+TEST_F(RegistryTest, CreateTableAcceptsEveryAllowedCharacter) {
+  EXPECT_STATUS_OK(CreateTable("_aZ9-."));
+}
+
+TEST_F(RegistryTest, CreateTableAccepts50CharacterId) {
+  EXPECT_STATUS_OK(CreateTable(std::string(50, 'a')));
+}
+
+TEST_F(RegistryTest, CreateTableWith51CharacterIdFails) {
+  EXPECT_THAT(CreateTable(std::string(51, 'a')),
+              StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST_F(RegistryTest, CreateTableWithEmptyIdFails) {
+  EXPECT_THAT(CreateTable(""), StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST_F(RegistryTest, CreateTableWithIdStartingWithDashFails) {
+  EXPECT_THAT(CreateTable("-a"), StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST_F(RegistryTest, CreateTableWithIdStartingWithDotFails) {
+  EXPECT_THAT(CreateTable(".a"), StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST_F(RegistryTest, CreateTableWithDotDotIdFails) {
+  EXPECT_THAT(CreateTable(".."), StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST_F(RegistryTest, CreateTableWithSlashInIdFails) {
+  EXPECT_THAT(CreateTable("a/b"), StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST_F(RegistryTest, CreateTableWithTablesSegmentInIdFails) {
+  EXPECT_THAT(CreateTable("a/tables/b"),
+              StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST_F(RegistryTest, CreateTableWithDisallowedCharacterFails) {
+  EXPECT_THAT(CreateTable("a b"), StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST_F(RegistryTest, CreateTableInProjectAndInstanceNamedTables) {
+  EXPECT_STATUS_OK(
+      registry_
+          ->CreateTable("projects/tables/instances/tables/tables/t",
+                        google::bigtable::admin::v2::Table())
+          .status());
+}
+
+TEST_F(RegistryTest, CreateTableBeyondTableLimitFails) {
+  for (std::size_t i = 0; i < kMaxTablesPerInstance; ++i) {
+    ASSERT_STATUS_OK(CreateTable("t" + std::to_string(i)));
+  }
+  EXPECT_THAT(CreateTable("one_too_many"),
+              StatusIs(StatusCode::kResourceExhausted));
+}
+
+TEST_F(RegistryTest, CreateExistingTableAtTableLimitFailsAsExisting) {
+  for (std::size_t i = 0; i < kMaxTablesPerInstance; ++i) {
+    ASSERT_STATUS_OK(CreateTable("t" + std::to_string(i)));
+  }
+  EXPECT_THAT(CreateTable("t0"), StatusIs(StatusCode::kAlreadyExists));
+}
+
 TEST_F(RegistryTest, CreateTableAcceptsEveryAllowedFamilyCharacter) {
   EXPECT_STATUS_OK(CreateTableWithFamily("_-.aZ9"));
 }

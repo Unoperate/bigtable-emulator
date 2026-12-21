@@ -18,6 +18,8 @@
 #include "google/cloud/status_or.h"
 #include "absl/strings/match.h"
 #include "absl/synchronization/mutex.h"
+#include "bigtable_limits.h"
+#include "re2/re2.h"
 #include "table.h"
 #include <google/bigtable/admin/v2/table.pb.h>
 #include <iostream>
@@ -87,6 +89,27 @@ StatusOr<btadmin::Table> ApplyView(std::string const& table_name,
   }
 }
 
+Status ValidateTableName(std::string const& table_name) {
+  static auto const* const kTableNamePattern =
+      new re2::RE2("projects/[^/]+/instances/[^/]+/tables/([^/]*)");
+  static auto const* const kTableIdPattern =
+      new re2::RE2("[_a-zA-Z0-9][-_.a-zA-Z0-9]{0,49}");
+  std::string table_id;
+  if (!re2::RE2::FullMatch(table_name, *kTableNamePattern, &table_id)) {
+    return InvalidArgumentError(
+        "Table name must have the form "
+        "projects/{project}/instances/{instance}/tables/{table}.",
+        GCP_ERROR_INFO().WithMetadata("table_name", table_name));
+  }
+  if (!re2::RE2::FullMatch(table_id, *kTableIdPattern)) {
+    return InvalidArgumentError(
+        "Invalid table ID: it must be 1-50 characters long, start with a "
+        "letter, digit or '_', and contain only letters, digits, '_', '-' "
+        "and '.'.",
+        GCP_ERROR_INFO().WithMetadata("table_id", table_id));
+  }
+  return Status();
+}
 }  // anonymous namespace
 
 StatusOr<std::shared_ptr<Registry>> Registry::Create(
@@ -110,10 +133,14 @@ StatusOr<std::shared_ptr<Registry>> Registry::Create(
 
 StatusOr<btadmin::Table> Registry::CreateTable(std::string const& table_name,
                                                btadmin::Table schema) {
+  auto st = ValidateTableName(table_name);
+  if (!st.ok()) {
+    return st;
+  }
   schema.set_name(table_name);
-  auto status = PrepareTableSchema(schema);
-  if (!status.ok()) {
-    return status;
+  st = PrepareTableSchema(schema);
+  if (!st.ok()) {
+    return st;
   }
 
   {
@@ -126,6 +153,14 @@ StatusOr<btadmin::Table> Registry::CreateTable(std::string const& table_name,
       return google::cloud::internal::AlreadyExistsError(
           "Table already exists.",
           GCP_ERROR_INFO().WithMetadata("table_name", table_name));
+    }
+    if (table_by_name_.size() >= kMaxTablesPerInstance) {
+      return google::cloud::internal::ResourceExhaustedError(
+          "Too many tables: an emulator instance can have at most " +
+              std::to_string(kMaxTablesPerInstance) + ".",
+          GCP_ERROR_INFO()
+              .WithMetadata("table_name", table_name)
+              .WithMetadata("limit", std::to_string(kMaxTablesPerInstance)));
     }
     table_by_name_.emplace(table_name, nullptr);
   }
@@ -248,6 +283,11 @@ Status Registry::CheckTableExists(std::string const& table_name) {
 
 StatusOr<std::shared_ptr<Table>> Registry::FindTable(
     std::string const& table_name) {
+  auto st = ValidateTableName(table_name);
+  if (!st.ok()) {
+    return st;
+  }
+
   absl::ReaderMutexLock lock(&mu_);
   if (shutting_down_) {
     return UnavailableError("The emulator is shutting down.", GCP_ERROR_INFO());
