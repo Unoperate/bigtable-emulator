@@ -173,7 +173,8 @@ class InMemoryRowTransaction : public RowTransaction {
 
   StatusOr<::google::bigtable::v2::ReadModifyWriteRowResponse>
   ReadModifyWriteRow(
-      google::bigtable::v2::ReadModifyWriteRowRequest const& request) override;
+      google::bigtable::v2::ReadModifyWriteRowRequest const& request,
+      std::chrono::microseconds system_time) override;
 
   /// Writes are applied in place, so this sees the transaction's own writes.
   StatusOr<bool> RowMatches(

@@ -195,10 +195,8 @@ Status InMemoryRowTransaction::AddToCell(
 
   auto value = google::cloud::internal::EncodeBigEndian(int64_input);
 
-  std::chrono::microseconds const timestamp =
-      std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::microseconds(
-              add_to_cell.timestamp().raw_timestamp_micros()));
+  auto const timestamp =
+      std::chrono::microseconds(add_to_cell.timestamp().raw_timestamp_micros());
 
   auto column_qualifier = add_to_cell.column_qualifier().raw_value();
   auto maybe_old_value =
@@ -338,9 +336,7 @@ Status InMemoryRowTransaction::SetCell(
 
   auto const& column_family = maybe_column_family.value();
 
-  std::chrono::microseconds timestamp =
-      std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::microseconds(set_cell.timestamp_micros()));
+  auto timestamp = std::chrono::microseconds(set_cell.timestamp_micros());
 
   if (timestamp_override.has_value()) {
     timestamp = timestamp_override.value();
@@ -377,7 +373,8 @@ StatusOr<bool> InMemoryRowTransaction::RowMatches(
 
 StatusOr<::google::bigtable::v2::ReadModifyWriteRowResponse>
 InMemoryRowTransaction::ReadModifyWriteRow(
-    google::bigtable::v2::ReadModifyWriteRowRequest const& request) {
+    google::bigtable::v2::ReadModifyWriteRowRequest const& request,
+    std::chrono::microseconds system_time) {
   if (row_key_.empty()) {
     return InvalidArgumentError(
         "row key not set",
@@ -399,14 +396,15 @@ InMemoryRowTransaction::ReadModifyWriteRow(
 
     if (rule.has_append_value()) {
       auto result = column_family->ReadModifyWrite(
-          row_key_, rule.column_qualifier(), rule.append_value());
+          row_key_, rule.column_qualifier(), rule.append_value(), system_time);
 
       ProcessReadModifyWriteResult(column_family, row_key_, undo_, rule, result,
                                    tmp_families);
 
     } else if (rule.has_increment_amount()) {
-      auto maybe_result = column_family->ReadModifyWrite(
-          row_key_, rule.column_qualifier(), rule.increment_amount());
+      auto maybe_result =
+          column_family->ReadModifyWrite(row_key_, rule.column_qualifier(),
+                                         rule.increment_amount(), system_time);
       if (!maybe_result) {
         return maybe_result.status();
       }

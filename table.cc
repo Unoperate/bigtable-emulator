@@ -175,7 +175,7 @@ Status PrepareTableSchema(btadmin::Table& schema) {
         "`automated_backup_policy` not empty.",
         GCP_ERROR_INFO().WithMetadata("schema", schema.DebugString()));
   }
-  return Status();
+  return ValidateSchema(schema);
 }
 
 StatusOr<btadmin::Table> Table::ModifyColumnFamilies(
@@ -286,6 +286,37 @@ Status Table::MutateRows(
 
 namespace {
 
+// Every table accepted by ValidateSchema() has millisecond granularity.
+std::chrono::microseconds NowTruncatedToMillis() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::system_clock::now().time_since_epoch());
+}
+
+Status ValidateTimestamp(std::int64_t micros,
+                         google::bigtable::v2::Mutation const& mutation) {
+  if (micros < 0) {
+    return InvalidArgumentError(
+        "Timestamp micros cannot be negative.",
+        GCP_ERROR_INFO().WithMetadata("mutation", mutation.DebugString()));
+  }
+  std::chrono::microseconds const timestamp(micros);
+  if (std::chrono::duration_cast<std::chrono::milliseconds>(timestamp) !=
+      timestamp) {
+    return InvalidArgumentError(
+        "Timestamp micros must have millisecond granularity.",
+        GCP_ERROR_INFO().WithMetadata("mutation", mutation.DebugString()));
+  }
+  return Status();
+}
+
+Status ValidateSetCellTimestamp(
+    std::int64_t micros, google::bigtable::v2::Mutation const& mutation) {
+  if (micros == -1) {
+    return Status();
+  }
+  return ValidateTimestamp(micros, mutation);
+}
+
 /// Applies `mutations` to `row_transaction` in order and stops at the first
 /// failure. Does not commit.
 Status ApplyMutations(
@@ -299,36 +330,32 @@ Status ApplyMutations(
       absl::optional<std::chrono::microseconds> timestamp_override =
           absl::nullopt;
 
-      if (set_cell.timestamp_micros() < -1) {
-        return InvalidArgumentError(
-            "Timestamp micros cannot be < -1.",
-            GCP_ERROR_INFO().WithMetadata("mutation", mutation.DebugString()));
+      auto validation =
+          ValidateSetCellTimestamp(set_cell.timestamp_micros(), mutation);
+      if (!validation.ok()) {
+        return validation;
       }
 
       if (set_cell.timestamp_micros() == -1) {
         timestamp_override.emplace(NowTruncatedToMillis());
       }
-
       auto status = row_transaction.SetCell(set_cell, timestamp_override);
       if (!status.ok()) {
         return status;
       }
     } else if (mutation.has_add_to_cell()) {
-      auto add_to_cell = mutation.add_to_cell();
+      auto const& add_to_cell = mutation.add_to_cell();
 
-      std::chrono::microseconds timestamp = std::chrono::microseconds::zero();
-
-      if (add_to_cell.has_timestamp() &&
-          add_to_cell.timestamp().has_raw_timestamp_micros()) {
-        timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::microseconds(
-                add_to_cell.timestamp().raw_timestamp_micros()));
+      if (!add_to_cell.timestamp().has_raw_timestamp_micros()) {
+        return InvalidArgumentError(
+            "AddToCell timestamp must be a raw_timestamp_micros.",
+            GCP_ERROR_INFO().WithMetadata("mutation", mutation.DebugString()));
       }
 
-      // If no valid timestamp is provided, override with the system time.
-      if (timestamp <= std::chrono::microseconds::zero()) {
-        add_to_cell.mutable_timestamp()->set_raw_timestamp_micros(
-            NowTruncatedToMillis().count());
+      auto validation = ValidateTimestamp(
+          add_to_cell.timestamp().raw_timestamp_micros(), mutation);
+      if (!validation.ok()) {
+        return validation;
       }
 
       auto status = row_transaction.AddToCell(add_to_cell);
@@ -341,6 +368,16 @@ Status ApplyMutations(
           GCP_ERROR_INFO().WithMetadata("mutation", mutation.DebugString()));
     } else if (mutation.has_delete_from_column()) {
       auto const& delete_from_column = mutation.delete_from_column();
+      auto const& time_range = delete_from_column.time_range();
+      for (auto micros : {
+               time_range.start_timestamp_micros(),
+               time_range.end_timestamp_micros(),
+           }) {
+        auto validation = ValidateTimestamp(micros, mutation);
+        if (!validation.ok()) {
+          return validation;
+        }
+      }
       auto status = row_transaction.DeleteFromColumn(delete_from_column);
       if (!status.ok()) {
         return status;
@@ -618,8 +655,6 @@ Status Table::SampleRowKeys(
 
 Status Table::DropRowRange(
     ::google::bigtable::admin::v2::DropRowRangeRequest const& request) {
-  absl::WriterMutexLock lock(&mu_);
-
   if (!request.has_row_key_prefix() &&
       !request.has_delete_all_data_from_table()) {
     return InvalidArgumentError(
@@ -628,14 +663,31 @@ Status Table::DropRowRange(
                                       request.DebugString()));
   }
 
-  auto maybe_operations = AdminOperations();
-  if (!maybe_operations) {
-    return maybe_operations.status();
+  auto const& row_key_prefix = request.row_key_prefix();
+  if (request.has_row_key_prefix()) {
+    if (row_key_prefix.size() > kMaxRowLen) {
+      return InvalidArgumentError(
+          "The row_key_prefix is longer than 4KiB",
+          GCP_ERROR_INFO().WithMetadata(
+              "row_key_prefix size",
+              absl::StrFormat("%zu", row_key_prefix.size())));
+    }
+    if (row_key_prefix.empty()) {
+      return InvalidArgumentError(
+          "Row prefix provided is empty.",
+          GCP_ERROR_INFO().WithMetadata("DropRowRange request",
+                                        request.DebugString()));
+    }
   }
-
   if (request.has_delete_all_data_from_table() &&
       !request.delete_all_data_from_table()) {
     return Status();
+  }
+
+  absl::WriterMutexLock lock(&mu_);
+  auto maybe_operations = AdminOperations();
+  if (!maybe_operations) {
+    return maybe_operations.status();
   }
 
   if (request.has_delete_all_data_from_table()) {
@@ -647,21 +699,6 @@ Status Table::DropRowRange(
       return status;
     }
     return Status();
-  }
-
-  auto const& row_key_prefix = request.row_key_prefix();
-  if (request.row_key_prefix().size() > kMaxRowLen) {
-    return InvalidArgumentError(
-        "The row_key_prefix is longer than 4KiB",
-        GCP_ERROR_INFO().WithMetadata(
-            "row_key_prefix size",
-            absl::StrFormat("%zu", request.row_key_prefix().size())));
-  }
-  if (row_key_prefix.empty()) {
-    return InvalidArgumentError(
-        "Row prefix provided is empty.",
-        GCP_ERROR_INFO().WithMetadata("DropRowRange request",
-                                      request.DebugString()));
   }
 
   Status status = (*maybe_operations)->DropRowRange(row_key_prefix);
@@ -695,17 +732,15 @@ Table::ReadModifyWriteRow(
   if (!maybe_row_transaction) {
     return maybe_row_transaction.status();
   }
-  auto& row_transaction = **maybe_row_transaction;
+  auto& row_transaction = *maybe_row_transaction;
 
-  auto maybe_response = row_transaction.ReadModifyWriteRow(request);
+  auto maybe_response =
+      row_transaction->ReadModifyWriteRow(request, NowTruncatedToMillis());
   if (!maybe_response) {
     return maybe_response.status();
   }
 
-  auto status = row_transaction.Commit();
-  if (!status.ok()) {
-    return status;
-  }
+  row_transaction->Commit();
 
   return std::move(maybe_response.value());
 }
