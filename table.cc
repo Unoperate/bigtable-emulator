@@ -96,7 +96,16 @@ Table::Table(std::string name, btadmin::Table schema,
     : name_(std::move(name)),
       concurrent_data_operations_(operations->AllowsConcurrentDataOperations()),
       operations_(std::move(operations)),
-      schema_(std::move(schema)) {}
+      schema_(std::make_shared<btadmin::Table const>(std::move(schema))) {}
+
+std::shared_ptr<btadmin::Table const> Table::Schema() const {
+  return std::atomic_load(&schema_);
+}
+
+void Table::PublishSchema(btadmin::Table new_schema) {
+  std::atomic_store(
+      &schema_, std::make_shared<btadmin::Table const>(std::move(new_schema)));
+}
 
 Status PrepareTableSchema(btadmin::Table& schema) {
   if (schema.granularity() ==
@@ -130,17 +139,12 @@ StatusOr<btadmin::Table> Table::ModifyColumnFamilies(
     btadmin::ModifyColumnFamiliesRequest const& request) {
   std::cout << "Modify column families: " << request.DebugString() << std::endl;
   absl::WriterMutexLock lock(&mu_);
-  auto maybe_new_schema = operations_->ModifyColumnFamilies(request, schema_);
+  auto maybe_new_schema = operations_->ModifyColumnFamilies(request, *Schema());
   if (!maybe_new_schema) {
     return maybe_new_schema.status();
   }
-  schema_ = *maybe_new_schema;
+  PublishSchema(*maybe_new_schema);
   return *std::move(maybe_new_schema);
-}
-
-google::bigtable::admin::v2::Table Table::GetSchema() const {
-  absl::ReaderMutexLock lock(&mu_);
-  return schema_;
 }
 
 Status Table::Update(google::bigtable::admin::v2::Table const& new_schema,
@@ -169,14 +173,14 @@ Status Table::Update(google::bigtable::admin::v2::Table const& new_schema,
         GCP_ERROR_INFO().WithMetadata("mask", disallowed_mask.DebugString()));
   }
   absl::WriterMutexLock lock(&mu_);
-  auto updated_schema = schema_;
+  auto updated_schema = *Schema();
   FieldMaskUtil::MergeMessageTo(new_schema, to_update,
                                 FieldMaskUtil::MergeOptions(), &updated_schema);
   auto s = operations_->UpdateTable(updated_schema);
   if (!s.ok()) {
     return s;
   }
-  schema_ = std::move(updated_schema);
+  PublishSchema(std::move(updated_schema));
   return Status();
 }
 
@@ -505,7 +509,7 @@ bool Table::IsDeleteProtected() const {
 }
 
 bool Table::IsDeleteProtectedNoLock() const {
-  return schema_.deletion_protection();
+  return Schema()->deletion_protection();
 }
 
 Status Table::SampleRowKeys(

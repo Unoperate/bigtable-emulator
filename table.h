@@ -31,6 +31,7 @@
 #include <google/bigtable/v2/data.pb.h>
 #include <google/protobuf/field_mask.pb.h>
 #include <grpcpp/support/sync_stream.h>
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <map>
@@ -57,7 +58,8 @@ class Table {
 
   std::string const& name() const { return name_; }
 
-  google::bigtable::admin::v2::Table GetSchema() const;
+  /// Takes no table lock.
+  std::shared_ptr<google::bigtable::admin::v2::Table const> Schema() const;
 
   Status Update(google::bigtable::admin::v2::Table const& new_schema,
                 google::protobuf::FieldMask const& to_update);
@@ -95,6 +97,8 @@ class Table {
 
  private:
   bool IsDeleteProtectedNoLock() const;
+  void PublishSchema(google::bigtable::admin::v2::Table new_schema);
+
   Status DoMutationsWithPossibleRollback(
       std::string const& row_key,
       google::protobuf::RepeatedPtrField<google::bigtable::v2::Mutation> const&
@@ -107,7 +111,9 @@ class Table {
   /// data operations; admin operations take it exclusive.
   mutable absl::Mutex mu_;
   std::unique_ptr<TableOperations> operations_;
-  google::bigtable::admin::v2::Table schema_;
+
+  /// Access only via std::atomic_load and std::atomic_store.
+  std::shared_ptr<google::bigtable::admin::v2::Table const> schema_;
 };
 
 }  // namespace emulator
