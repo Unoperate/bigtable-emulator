@@ -15,20 +15,20 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_TABLE_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_TABLE_H
 
-#include "column_family.h"
-#include "filter.h"
-#include "range_set.h"
-#include "row_streamer.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
+#include "absl/types/optional.h"
 #include "absl/types/variant.h"
+#include "filter.h"
 #include "google/protobuf/repeated_ptr_field.h"
+#include "in_memory/in_memory_column_family.h"
+#include "range_set.h"
+#include "row_streamer.h"
 #include <google/bigtable/admin/v2/bigtable_table_admin.pb.h>
 #include <google/bigtable/admin/v2/table.pb.h>
 #include <google/bigtable/v2/bigtable.pb.h>
 #include <google/bigtable/v2/data.pb.h>
 #include <google/protobuf/field_mask.pb.h>
-#include "absl/types/optional.h"
 #include <grpcpp/support/sync_stream.h>
 #include <chrono>
 #include <functional>

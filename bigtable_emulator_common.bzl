@@ -15,11 +15,11 @@
 
 bigtable_emulator_common_hdrs = [
     "cell_view.h",
-    "cluster.h",
-    "column_family.h",
+    "registry.h",
+    "in_memory/in_memory_column_family.h",
     "filter.h",
     "filtered_map.h",
-    "limits.h",
+    "bigtable_limits.h",
     "range_set.h",
     "row_streamer.h",
     "server.h",
@@ -29,8 +29,8 @@ bigtable_emulator_common_hdrs = [
 ]
 
 bigtable_emulator_common_srcs = [
-    "cluster.cc",
-    "column_family.cc",
+    "registry.cc",
+    "in_memory/in_memory_column_family.cc",
     "filter.cc",
     "range_set.cc",
     "row_streamer.cc",
