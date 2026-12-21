@@ -44,11 +44,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
-#include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
-#include <ostream>
 #include <stack>
 #include <string>
 #include <type_traits>
@@ -182,7 +180,6 @@ Status PrepareTableSchema(btadmin::Table& schema) {
 
 StatusOr<btadmin::Table> Table::ModifyColumnFamilies(
     btadmin::ModifyColumnFamiliesRequest const& request) {
-  std::cout << "Modify column families: " << request.DebugString() << std::endl;
   absl::WriterMutexLock lock(&mu_);
 
   auto maybe_operations = AdminOperations();
@@ -203,8 +200,6 @@ StatusOr<btadmin::Table> Table::ModifyColumnFamilies(
 
 Status Table::Update(google::bigtable::admin::v2::Table const& new_schema,
                      google::protobuf::FieldMask const& to_update) {
-  std::cout << "Update schema: " << new_schema.DebugString()
-            << " mask: " << to_update.DebugString() << std::endl;
   using google::protobuf::util::FieldMaskUtil;
 
   google::protobuf::FieldMask allowed_mask;
@@ -545,14 +540,6 @@ Status Table::ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
   absl::optional<std::string> current_row_key;
   CellStream& stream = *maybe_stream;
   for (; stream; ++stream) {
-    std::cout << "Row: " << stream->row_key()
-              << " column_family: " << stream->column_family()
-              << " column_qualifier: " << stream->column_qualifier()
-              << " column_timestamp: " << stream->timestamp().count()
-              << " column_value: " << stream->value() << " label: "
-              << (stream->HasLabel() ? stream->label() : std::string("unset"))
-              << std::endl;
-
     if (request.rows_limit() > 0) {
       if (!current_row_key.has_value() ||
           stream->row_key() != current_row_key.value()) {
@@ -566,16 +553,13 @@ Status Table::ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
     }
 
     if (!row_streamer.Stream(*stream)) {
-      std::cout << "HOW?" << std::endl;
       return AbortedError("Stream closed by the client.", GCP_ERROR_INFO());
     }
   }
 
   if (!row_streamer.Flush(true)) {
-    std::cout << "Flush failed?" << std::endl;
     return AbortedError("Stream closed by the client.", GCP_ERROR_INFO());
   }
-  std::cout << "Print stop" << std::endl;
   return Status();
 }
 

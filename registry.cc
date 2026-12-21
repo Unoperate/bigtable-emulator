@@ -111,7 +111,6 @@ StatusOr<std::shared_ptr<Registry>> Registry::Create(
 StatusOr<btadmin::Table> Registry::CreateTable(std::string const& table_name,
                                                btadmin::Table schema) {
   schema.set_name(table_name);
-  std::cout << "Creating table " << table_name << std::endl;
   auto status = PrepareTableSchema(schema);
   if (!status.ok()) {
     return status;
@@ -156,7 +155,6 @@ StatusOr<std::vector<btadmin::Table>> Registry::ListTables(
   }
   std::vector<btadmin::Table> res;
   std::string const prefix = instance_name + "/tables/";
-  std::cout << "Listing tables with prefix " << prefix << std::endl;
   for (auto name_and_table_it = table_by_name_copy.upper_bound(prefix);
        name_and_table_it != table_by_name_copy.end() &&
        absl::StartsWith(name_and_table_it->first, prefix);
