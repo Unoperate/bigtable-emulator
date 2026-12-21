@@ -92,23 +92,48 @@ StatusOr<btadmin::Table> ApplyView(std::string const& table_name,
 
 }  // anonymous namespace
 
+StatusOr<std::shared_ptr<Registry>> Registry::Create(
+    std::unique_ptr<Backend> backend) {
+  auto maybe_restored = backend->Restore();
+  if (!maybe_restored) {
+    return maybe_restored.status();
+  }
+
+  std::shared_ptr<Registry> registry(new Registry(std::move(backend)));
+  for (auto& restored : *maybe_restored) {
+    auto name = restored.name;
+    registry->table_by_name_.emplace(
+        std::move(name),
+        std::make_shared<Table>(std::move(restored.name),
+                                std::move(restored.schema),
+                                std::move(restored.operations)));
+  }
+  return registry;
+}
+
 StatusOr<btadmin::Table> Registry::CreateTable(std::string const& table_name,
                                                btadmin::Table schema) {
   schema.set_name(table_name);
   std::cout << "Creating table " << table_name << std::endl;
-  auto maybe_table = Table::Create(std::move(schema));
-  if (!maybe_table) {
-    return maybe_table.status();
+  auto status = PrepareTableSchema(schema);
+  if (!status.ok()) {
+    return status;
   }
+  auto maybe_operations = backend_->CreateTable(schema);
+  if (!maybe_operations) {
+    return maybe_operations.status();
+  }
+  auto table = std::make_shared<Table>(table_name, std::move(schema),
+                                       *std::move(maybe_operations));
   {
     std::lock_guard<std::mutex> lock(mu_);
-    if (!table_by_name_.emplace(table_name, *maybe_table).second) {
+    if (!table_by_name_.emplace(table_name, table).second) {
       return google::cloud::internal::AlreadyExistsError(
           "Table already exists.",
           GCP_ERROR_INFO().WithMetadata("table_name", table_name));
     }
   }
-  return (*maybe_table)->GetSchema();
+  return table->GetSchema();
 }
 
 StatusOr<std::vector<btadmin::Table>> Registry::ListTables(

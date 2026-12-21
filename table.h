@@ -46,11 +46,16 @@ namespace cloud {
 namespace bigtable {
 namespace emulator {
 
+/// Validates a new table's schema and fills in defaults.
+Status PrepareTableSchema(google::bigtable::admin::v2::Table& schema);
+
 /// Objects of this class represent Bigtable tables.
 class Table {
  public:
-  static StatusOr<std::shared_ptr<Table>> Create(
-      google::bigtable::admin::v2::Table schema);
+  Table(std::string name, google::bigtable::admin::v2::Table schema,
+        std::unique_ptr<TableOperations> operations);
+
+  std::string const& name() const { return name_; }
 
   google::bigtable::admin::v2::Table GetSchema() const;
 
@@ -89,22 +94,20 @@ class Table {
   TableOperations* GetUtilities() { return operations_.get(); }
 
  private:
-  Table() = default;
-
   bool IsDeleteProtectedNoLock() const;
-  Status Construct(google::bigtable::admin::v2::Table schema);
   Status DoMutationsWithPossibleRollback(
       std::string const& row_key,
       google::protobuf::RepeatedPtrField<google::bigtable::v2::Mutation> const&
           mutations);
 
-  bool concurrent_data_operations_ = false;
+  std::string const name_;
+  bool const concurrent_data_operations_;
 
   /// Data operations take it shared only if the backend allows concurrent
   /// data operations; admin operations take it exclusive.
   mutable absl::Mutex mu_;
-  google::bigtable::admin::v2::Table schema_;
   std::unique_ptr<TableOperations> operations_;
+  google::bigtable::admin::v2::Table schema_;
 };
 
 }  // namespace emulator

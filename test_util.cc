@@ -24,8 +24,22 @@ StatusOr<std::shared_ptr<Table>> CreateTable(
     (*schema.mutable_column_families())[column_family_name] =
         ::google::bigtable::admin::v2::ColumnFamily();
   }
+  return CreateTable(std::move(schema));
+}
 
-  return Table::Create(schema);
+StatusOr<std::shared_ptr<Table>> CreateTable(
+    ::google::bigtable::admin::v2::Table schema) {
+  auto status = PrepareTableSchema(schema);
+  if (!status.ok()) {
+    return status;
+  }
+  auto maybe_operations = InMemoryBackend().CreateTable(schema);
+  if (!maybe_operations) {
+    return maybe_operations.status();
+  }
+  auto name = schema.name();
+  return std::make_shared<Table>(std::move(name), std::move(schema),
+                                 *std::move(maybe_operations));
 }
 
 Status SetCells(

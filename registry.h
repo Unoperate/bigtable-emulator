@@ -17,12 +17,14 @@
 
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
+#include "backend.h"
 #include "table.h"
 #include <google/bigtable/admin/v2/table.pb.h>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace google {
@@ -38,6 +40,10 @@ namespace emulator {
  */
 class Registry {
  public:
+  /// Restores the tables found by `backend`.
+  static StatusOr<std::shared_ptr<Registry>> Create(
+      std::unique_ptr<Backend> backend);
+
   /**
    * Create a new table according to schema.
    *
@@ -105,6 +111,11 @@ class Registry {
   StatusOr<std::shared_ptr<Table>> FindTable(std::string const& table_name);
 
  private:
+  explicit Registry(std::unique_ptr<Backend> backend)
+      : backend_(std::move(backend)) {}
+
+  std::unique_ptr<Backend> const backend_;
+
   mutable std::mutex mu_;
 
   /**

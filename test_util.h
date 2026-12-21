@@ -43,6 +43,9 @@ Status SetCells(
 StatusOr<std::shared_ptr<Table>> CreateTable(
     std::string const& table_name, std::vector<std::string>& column_families);
 
+StatusOr<std::shared_ptr<Table>> CreateTable(
+    ::google::bigtable::admin::v2::Table schema);
+
 ::google::bigtable::admin::v2::Table CreateSchema(
     std::string const& table_name,
     std::map<std::string, ::google::bigtable::admin::v2::ColumnFamily> const&

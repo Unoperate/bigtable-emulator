@@ -22,6 +22,7 @@ bigtable_emulator_common_hdrs = [
     "filter.h",
     "filtered_map.h",
     "filtered_table_stream.h",
+    "backend.h",
     "bigtable_limits.h",
     "range_set.h",
     "row_streamer.h",
