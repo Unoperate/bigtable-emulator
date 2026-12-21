@@ -17,6 +17,7 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include "absl/synchronization/notification.h"
 #include "backend.h"
+#include "bigtable_limits.h"
 #include "in_memory/in_memory_backend.h"
 #include <google/bigtable/admin/v2/bigtable_table_admin.pb.h>
 #include <google/bigtable/admin/v2/table.pb.h>
@@ -80,6 +81,108 @@ class UncommittedCreateBackend : public Backend {
   void StopBackgroundWork() override {}
   Status Shutdown() override { return Status(); }
 };
+
+class RegistryTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    auto registry = Registry::Create(std::make_unique<InMemoryBackend>());
+    ASSERT_STATUS_OK(registry);
+    registry_ = *std::move(registry);
+  }
+
+  Status CreateTable(std::string const& table_id) {
+    return registry_
+        ->CreateTable(std::string(kInstanceName) + "/tables/" + table_id,
+                      google::bigtable::admin::v2::Table())
+        .status();
+  }
+
+  Status CreateTableWithFamily(std::string const& column_family_id) {
+    google::bigtable::admin::v2::Table schema;
+    (*schema.mutable_column_families())[column_family_id];
+    return registry_->CreateTable(kTableName, std::move(schema)).status();
+  }
+
+  Status CreateFamily(std::string const& column_family_id) {
+    google::bigtable::admin::v2::ModifyColumnFamiliesRequest request;
+    request.set_name(kTableName);
+    auto* modification = request.add_modifications();
+    modification->set_id(column_family_id);
+    modification->mutable_create();
+    return registry_->ModifyColumnFamilies(request).status();
+  }
+
+  Status CreateTableWithFamilies(std::size_t count) {
+    google::bigtable::admin::v2::Table schema;
+    for (std::size_t i = 0; i < count; ++i) {
+      (*schema.mutable_column_families())["f" + std::to_string(i)];
+    }
+    return registry_->CreateTable(kTableName, std::move(schema)).status();
+  }
+
+  std::shared_ptr<Registry> registry_;
+};
+
+TEST_F(RegistryTest, CreateTableAcceptsEveryAllowedFamilyCharacter) {
+  EXPECT_STATUS_OK(CreateTableWithFamily("_-.aZ9"));
+}
+
+TEST_F(RegistryTest, CreateTableWithFamilyStartingWithDashFails) {
+  EXPECT_THAT(CreateTableWithFamily("-a"),
+              StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST_F(RegistryTest, CreateTableAccepts64CharacterFamilyId) {
+  EXPECT_STATUS_OK(CreateTableWithFamily(std::string(64, 'a')));
+}
+
+TEST_F(RegistryTest, CreateTableWith65CharacterFamilyIdFails) {
+  EXPECT_THAT(CreateTableWithFamily(std::string(65, 'a')),
+              StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST_F(RegistryTest, CreateTableWithEmptyFamilyIdFails) {
+  EXPECT_THAT(CreateTableWithFamily(""),
+              StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST_F(RegistryTest, CreateTableWithDisallowedFamilyCharacterFails) {
+  EXPECT_THAT(CreateTableWithFamily("a b"),
+              StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST_F(RegistryTest, ModifyColumnFamiliesCreateWithDisallowedCharacterFails) {
+  ASSERT_STATUS_OK(CreateTable("t"));
+  EXPECT_THAT(CreateFamily("a b"), StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST_F(RegistryTest, CreateTableAtFamilyLimitSucceeds) {
+  EXPECT_STATUS_OK(CreateTableWithFamilies(kMaxColumnFamiliesPerTable));
+}
+
+TEST_F(RegistryTest, CreateTableBeyondFamilyLimitFails) {
+  EXPECT_THAT(CreateTableWithFamilies(kMaxColumnFamiliesPerTable + 1),
+              StatusIs(StatusCode::kResourceExhausted));
+}
+
+TEST_F(RegistryTest, ModifyColumnFamiliesBeyondFamilyLimitFails) {
+  ASSERT_STATUS_OK(CreateTableWithFamilies(kMaxColumnFamiliesPerTable));
+  EXPECT_THAT(CreateFamily("one_too_many"),
+              StatusIs(StatusCode::kResourceExhausted));
+}
+
+TEST_F(RegistryTest, ModifyColumnFamiliesCountsFamiliesAfterAllChanges) {
+  ASSERT_STATUS_OK(CreateTableWithFamilies(kMaxColumnFamiliesPerTable));
+  google::bigtable::admin::v2::ModifyColumnFamiliesRequest request;
+  request.set_name(kTableName);
+  auto* create = request.add_modifications();
+  create->set_id("new");
+  create->mutable_create();
+  auto* drop = request.add_modifications();
+  drop->set_id("f0");
+  drop->set_drop(true);
+  EXPECT_STATUS_OK(registry_->ModifyColumnFamilies(request).status());
+}
 
 TEST(RegistryCreationTest, FindTableBeingCreatedReturnsFailedPrecondition) {
   absl::Notification entered;

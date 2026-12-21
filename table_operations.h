@@ -188,6 +188,12 @@ class TableOperationsBase : public TableOperations {
   std::map<std::string, std::shared_ptr<CF>> column_families_;
 };
 
+/// Fails unless `column_family_id` is 1-64 characters matching
+/// `[_a-zA-Z0-9][-_.a-zA-Z0-9]*`.
+Status ValidateColumnFamilyId(std::string const& column_family_id);
+
+/// Checks the granularity, the family limit and every family's ID and value
+/// type.
 Status ValidateSchema(google::bigtable::admin::v2::Table const& schema);
 
 /// Validates `request` against `schema` and returns the new schema.
