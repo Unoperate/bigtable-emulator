@@ -155,7 +155,7 @@ StatusOr<std::vector<btadmin::Table>> Registry::ListTables(
   }
   std::vector<btadmin::Table> res;
   std::string const prefix = instance_name + "/tables/";
-  for (auto name_and_table_it = table_by_name_copy.upper_bound(prefix);
+  for (auto name_and_table_it = table_by_name_copy.lower_bound(prefix);
        name_and_table_it != table_by_name_copy.end() &&
        absl::StartsWith(name_and_table_it->first, prefix);
        ++name_and_table_it) {
