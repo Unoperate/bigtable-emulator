@@ -21,6 +21,7 @@
 #include "absl/types/variant.h"
 #include "in_memory/in_memory_column_family.h"
 #include "table.h"
+#include "table_operations.h"
 #include <google/bigtable/v2/bigtable.pb.h>
 #include <google/bigtable/v2/data.pb.h>
 #include <chrono>
@@ -46,56 +47,55 @@ struct DeleteValue {
   std::chrono::microseconds timestamp;
 };
 
-class InMemoryRowTransaction {
+class InMemoryRowTransaction : public RowTransaction {
  public:
   explicit InMemoryRowTransaction(std::shared_ptr<Table> table,
                                   std::string const& row_key)
-      : row_key_(row_key) {
-    table_ = std::move(table);
-    committed_ = false;
-  };
+      : RowTransaction(row_key), table_(std::move(table)) {}
 
-  ~InMemoryRowTransaction() {
+  ~InMemoryRowTransaction() override {
     if (!committed_) {
       Undo();
     }
   };
 
-  void commit() { committed_ = true; }
+  Status Commit() override {
+    committed_ = true;
+    return Status();
+  }
+
+  Status AddToCell(
+      ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell) override;
 
   // timestamp_override, if provided, will be used instead of
   // set_cell.timestamp. The override is used to set the timestamp to
-  // the server time in case a timestamp <= 0 is provided.
-  Status SetCell(::google::bigtable::v2::Mutation_SetCell const& set_cell,
-                 absl::optional<std::chrono::microseconds> timestamp_override =
-                     absl::nullopt);
-  Status AddToCell(
-      ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell);
-  Status MergeToCell(
-      ::google::bigtable::v2::Mutation_MergeToCell const& merge_to_cell);
+  // the server time in case a timestamp of -1 is provided.
+  Status SetCell(
+      ::google::bigtable::v2::Mutation_SetCell const& set_cell,
+      absl::optional<std::chrono::microseconds> timestamp_override) override;
+  Status MergeToCell(::google::bigtable::v2::Mutation_MergeToCell const&
+                         merge_to_cell) override;
   Status DeleteFromColumn(
       ::google::bigtable::v2::Mutation_DeleteFromColumn const&
-          delete_from_column);
+          delete_from_column) override;
   Status DeleteFromFamily(
       ::google::bigtable::v2::Mutation_DeleteFromFamily const&
-          delete_from_family);
-  Status DeleteFromRow();
+          delete_from_family) override;
+  Status DeleteFromRow() override;
 
   StatusOr<::google::bigtable::v2::ReadModifyWriteRowResponse>
   ReadModifyWriteRow(
-      google::bigtable::v2::ReadModifyWriteRowRequest const& request);
+      google::bigtable::v2::ReadModifyWriteRowRequest const& request) override;
+
+  /// Writes are applied in place, so this sees the transaction's own writes.
+  StatusOr<bool> RowMatches(
+      absl::optional<btproto::RowFilter> const& filter) override;
 
  private:
   void Undo();
-
-  bool committed_;
   std::shared_ptr<Table> table_;
+  bool committed_ = false;
   std::stack<absl::variant<DeleteValue, RestoreValue>> undo_;
-  // row_key_ is initialized from the request proto and therefore it
-  // is safe to access it while the mutation request is ongoing. We
-  // store a reference to it to avoid copying a potentially very large
-  // (up to 4KB) value.
-  std::string const& row_key_;
 };
 
 }  // namespace emulator
