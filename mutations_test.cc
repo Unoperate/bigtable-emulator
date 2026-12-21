@@ -19,6 +19,7 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include "absl/strings/str_format.h"
 #include "absl/types/optional.h"
+#include "column_family.h"
 #include "in_memory/in_memory_backend.h"
 #include "in_memory/in_memory_column_family.h"
 #include "table.h"

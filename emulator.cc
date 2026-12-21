@@ -44,7 +44,6 @@ int main(int argc, char* argv[]) {
   absl::SetProgramUsageMessage(
       absl::StrCat("Usage: ", argv[0], " --host=<host> --port=<port>"));
   absl::ParseCommandLine(argc, argv);
-
   auto maybe_server =
       google::cloud::bigtable::emulator::CreateDefaultEmulatorServer(
           absl::GetFlag(FLAGS_host), absl::GetFlag(FLAGS_port));

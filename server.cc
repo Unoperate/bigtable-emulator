@@ -101,7 +101,6 @@ class EmulatorService final : public btproto::Bigtable::Service {
     if (!maybe_table) {
       return ToGrpcStatus(maybe_table.status());
     }
-
     return ToGrpcStatus((*maybe_table)->MutateRows(*request, writer));
   }
 

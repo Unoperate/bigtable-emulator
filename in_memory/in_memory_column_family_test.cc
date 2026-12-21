@@ -14,6 +14,7 @@
 
 #include "in_memory/in_memory_column_family.h"
 #include "google/cloud/testing_util/chrono_literals.h"
+#include "column_family.h"
 #include "filter.h"
 #include "range_set.h"
 #include "re2/re2.h"
