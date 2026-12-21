@@ -633,6 +633,11 @@ Status Table::DropRowRange(
     return maybe_operations.status();
   }
 
+  if (request.has_delete_all_data_from_table() &&
+      !request.delete_all_data_from_table()) {
+    return Status();
+  }
+
   if (request.has_delete_all_data_from_table()) {
     Status status = (*maybe_operations)->RemoveAllDataFromColumnFamilies();
     if (!status.ok()) {

@@ -115,6 +115,41 @@ TEST(DropRowRange, DropAll) {
   }
 }
 
+TEST(DropRowRange, DeleteAllFalseKeepsRows) {
+  std::vector<std::string> column_families = {"column_family_1",
+                                              "column_family_2"};
+
+  auto maybe_table = CreateTable(kTableName, column_families);
+  ASSERT_STATUS_OK(maybe_table);
+
+  auto table = maybe_table.value();
+
+  std::map<std::string, std::vector<SetCellParams>> params = {
+      {"0",
+       {{column_families[0], "column_1", 1000, "data_0"},
+        {column_families[1], "column_1", 3000, "data_2"}}},
+      {"1",
+       {{column_families[0], "column_1", 2000, "data_1"},
+        {column_families[1], "column_1", 4000, "data_3"}}}};
+
+  ASSERT_STATUS_OK(SetCellsInMultipleRows(table, kTableName, params));
+
+  ::google::bigtable::admin::v2::DropRowRangeRequest request;
+  request.set_name(kTableName);
+  request.set_delete_all_data_from_table(false);
+
+  ASSERT_STATUS_OK(table->DropRowRange(request));
+
+  for (auto& p : params) {
+    for (auto& set_cell_params : p.second) {
+      auto status_or =
+          HasRowBool(table, set_cell_params.column_family_name, p.first);
+      ASSERT_STATUS_OK(status_or);
+      EXPECT_TRUE(status_or.value());
+    }
+  }
+}
+
 TEST(DropRowRange, DropSome) {
   auto const* const table_name = "projects/test/instances/test/tables/test";
   std::vector<std::string> column_families = {"column_family_1",
