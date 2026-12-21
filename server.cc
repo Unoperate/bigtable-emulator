@@ -16,6 +16,7 @@
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/str_cat.h"
+#include "in_memory/in_memory_backend.h"
 #include "registry.h"
 #include "row_streamer.h"
 #include "to_grpc_status.h"
@@ -310,9 +311,27 @@ class EmulatorTableService final : public btadmin::BigtableTableAdmin::Service {
 
 class DefaultEmulatorServer : public EmulatorServer {
  public:
-  DefaultEmulatorServer(std::string const& host, std::uint16_t port)
+  static StatusOr<std::unique_ptr<DefaultEmulatorServer>> Create(
+      std::string const& host, std::uint16_t port) {
+    auto maybe_registry = Registry::Create(std::make_unique<InMemoryBackend>());
+    if (!maybe_registry) {
+      return maybe_registry.status();
+    }
+    auto server = std::make_unique<DefaultEmulatorServer>(
+        host, port, *std::move(maybe_registry));
+    if (!server->server_) {
+      return UnknownError("An unknown error occurred when starting server",
+                          GCP_ERROR_INFO()
+                              .WithMetadata("host", host)
+                              .WithMetadata("port", absl::StrCat("%d", port)));
+    }
+    return server;
+  }
+
+  DefaultEmulatorServer(std::string const& host, std::uint16_t port,
+                        std::shared_ptr<Registry> registry)
       : bound_port_(port),
-        registry_(std::make_shared<Registry>()),
+        registry_(std::move(registry)),
         bt_service_(registry_),
         table_service_(registry_) {
     builder_.AddListeningPort(host + ":" + std::to_string(port),
@@ -325,7 +344,6 @@ class DefaultEmulatorServer : public EmulatorServer {
   int bound_port() override { return bound_port_; }
   void Shutdown() override { server_->Shutdown(); }
   void Wait() override { server_->Wait(); }
-  bool HasValidServer() { return static_cast<bool>(server_); }
 
  private:
   int bound_port_;
@@ -338,15 +356,11 @@ class DefaultEmulatorServer : public EmulatorServer {
 
 StatusOr<std::unique_ptr<EmulatorServer>> CreateDefaultEmulatorServer(
     std::string const& host, std::uint16_t port) {
-  auto* default_emulator_server = new DefaultEmulatorServer(host, port);
-  if (!default_emulator_server->HasValidServer()) {
-    return UnknownError("An unknown error occurred when starting server",
-                        GCP_ERROR_INFO()
-                            .WithMetadata("host", host)
-                            .WithMetadata("port", absl::StrCat("%d", port)));
+  auto maybe_server = DefaultEmulatorServer::Create(host, port);
+  if (!maybe_server) {
+    return maybe_server.status();
   }
-
-  return std::unique_ptr<EmulatorServer>(default_emulator_server);
+  return std::unique_ptr<EmulatorServer>(*std::move(maybe_server));
 }
 
 }  // namespace emulator

@@ -25,8 +25,6 @@
 #include "filter.h"
 #include "filtered_table_stream.h"
 #include "google/protobuf/util/field_mask_util.h"
-#include "in_memory/in_memory_backend.h"
-#include "in_memory/in_memory_column_family.h"
 #include "range_set.h"
 #include "re2/re2.h"
 #include "row_streamer.h"
@@ -93,55 +91,38 @@ class DataLock {
 };
 }  // anonymous namespace
 
-StatusOr<std::shared_ptr<Table>> Table::Create(
-    google::bigtable::admin::v2::Table schema) {
-  std::shared_ptr<Table> res(new Table);
-  auto status = res->Construct(std::move(schema));
-  if (!status.ok()) {
-    return status;
-  }
-  return res;
-}
+Table::Table(std::string name, btadmin::Table schema,
+             std::unique_ptr<TableOperations> operations)
+    : name_(std::move(name)),
+      concurrent_data_operations_(operations->AllowsConcurrentDataOperations()),
+      operations_(std::move(operations)),
+      schema_(std::move(schema)) {}
 
-Status Table::Construct(google::bigtable::admin::v2::Table schema) {
-  // Normally the constructor acts as a synchronization point. We don't have
-  // that luxury here, so we need to make sure that the changes performed in
-  // this member function are reflected in other threads. The simplest way to do
-  // this is the mutex.
-  absl::WriterMutexLock lock(&mu_);
-  schema_ = std::move(schema);
-  if (schema_.granularity() ==
+Status PrepareTableSchema(btadmin::Table& schema) {
+  if (schema.granularity() ==
       btadmin::Table::TIMESTAMP_GRANULARITY_UNSPECIFIED) {
-    schema_.set_granularity(btadmin::Table::MILLIS);
+    schema.set_granularity(btadmin::Table::MILLIS);
   }
-  if (schema_.cluster_states_size() > 0) {
+  if (schema.cluster_states_size() > 0) {
     return InvalidArgumentError(
         "`cluster_states` not empty.",
-        GCP_ERROR_INFO().WithMetadata("schema", schema_.DebugString()));
+        GCP_ERROR_INFO().WithMetadata("schema", schema.DebugString()));
   }
-  if (schema_.has_restore_info()) {
+  if (schema.has_restore_info()) {
     return InvalidArgumentError(
         "`restore_info` not empty.",
-        GCP_ERROR_INFO().WithMetadata("schema", schema_.DebugString()));
+        GCP_ERROR_INFO().WithMetadata("schema", schema.DebugString()));
   }
-  if (schema_.has_change_stream_config()) {
+  if (schema.has_change_stream_config()) {
     return UnimplementedError(
         "`change_stream_config` not empty.",
-        GCP_ERROR_INFO().WithMetadata("schema", schema_.DebugString()));
+        GCP_ERROR_INFO().WithMetadata("schema", schema.DebugString()));
   }
-  if (schema_.has_automated_backup_policy()) {
+  if (schema.has_automated_backup_policy()) {
     return UnimplementedError(
         "`automated_backup_policy` not empty.",
-        GCP_ERROR_INFO().WithMetadata("schema", schema_.DebugString()));
+        GCP_ERROR_INFO().WithMetadata("schema", schema.DebugString()));
   }
-
-  auto maybe_operations = InMemoryTableOperations::Create(schema_);
-  if (!maybe_operations) {
-    return maybe_operations.status();
-  }
-  operations_ = *std::move(maybe_operations);
-  concurrent_data_operations_ = operations_->AllowsConcurrentDataOperations();
-
   return Status();
 }
 

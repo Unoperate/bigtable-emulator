@@ -813,7 +813,7 @@ TEST(TransactionRollback, AddToCellRejectsRequestsToNonAggregateColumnFamily) {
   auto const* const column_qualifier = "column_qualifier";
   auto const timestamp_micros = 1000;
 
-  auto maybe_table = Table::Create(
+  auto maybe_table = CreateTable(
       CreateSchema(table_name, {{column_family_name, column_family}}));
 
   ASSERT_STATUS_OK(maybe_table);
@@ -849,7 +849,7 @@ TEST(TransactionRollback, AddToCellTestSum) {
   auto const* const column_qualifier = "column_qualifier";
   auto const timestamp_micros = 1000;
 
-  auto maybe_table = Table::Create(CreateSchema(
+  auto maybe_table = CreateTable(CreateSchema(
       table_name, {{column_family_name,
                     MakeBEAggregateCFProto(
                         google::bigtable::admin::v2::Type::Aggregate::kSum)}}));
@@ -907,7 +907,7 @@ TEST(TransactionRollback, AddToCellTestMax) {
   auto const* const column_qualifier = "column_qualifier";
   auto const timestamp_micros = 1000;
 
-  auto maybe_table = Table::Create(CreateSchema(
+  auto maybe_table = CreateTable(CreateSchema(
       table_name, {{column_family_name,
                     MakeBEAggregateCFProto(
                         google::bigtable::admin::v2::Type::Aggregate::kMax)}}));
@@ -955,7 +955,7 @@ TEST(TransactionRollback, AddToCellTestMin) {
   auto const* const column_qualifier = "column_qualifier";
   auto const timestamp_micros = 1000;
 
-  auto maybe_table = Table::Create(CreateSchema(
+  auto maybe_table = CreateTable(CreateSchema(
       table_name, {{column_family_name,
                     MakeBEAggregateCFProto(
                         google::bigtable::admin::v2::Type::Aggregate::kMin)}}));

@@ -76,6 +76,11 @@ void ProcessReadModifyWriteResult(
 }
 }  // anonymous namespace
 
+StatusOr<std::unique_ptr<TableOperations>> InMemoryBackend::CreateTable(
+    google::bigtable::admin::v2::Table const& schema) {
+  return InMemoryTableOperations::Create(schema);
+}
+
 StatusOr<std::unique_ptr<TableOperations>> InMemoryTableOperations::Create(
     google::bigtable::admin::v2::Table const& schema) {
   auto res = std::make_unique<InMemoryTableOperations>();
