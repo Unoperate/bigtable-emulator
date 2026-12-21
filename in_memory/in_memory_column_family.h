@@ -12,16 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_COLUMN_FAMILY_H
-#define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_COLUMN_FAMILY_H
+#ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_IN_MEMORY_IN_MEMORY_COLUMN_FAMILY_H
+#define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_IN_MEMORY_IN_MEMORY_COLUMN_FAMILY_H
 
+#include "google/cloud/internal/big_endian.h"
+#include "google/cloud/status_or.h"
+#include "absl/types/optional.h"
 #include "cell_view.h"
 #include "filter.h"
 #include "filtered_map.h"
 #include "range_set.h"
-#include "google/cloud/internal/big_endian.h"
-#include "google/cloud/status_or.h"
-#include "absl/types/optional.h"
 #include <google/bigtable/admin/v2/types.pb.h>
 #include <google/bigtable/v2/data.pb.h>
 #include <chrono>
@@ -564,4 +564,4 @@ class FilteredColumnFamilyStream : public AbstractCellStreamImpl {
 }  // namespace cloud
 }  // namespace google
 
-#endif  // GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_COLUMN_FAMILY_H
+#endif  // GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_IN_MEMORY_IN_MEMORY_COLUMN_FAMILY_H

@@ -12,18 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "column_family.h"
-#include "cell_view.h"
-#include "filter.h"
-#include "filtered_map.h"
+#include "in_memory/in_memory_column_family.h"
 #include "google/cloud/internal/big_endian.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/status_or.h"
-#include <google/bigtable/admin/v2/types.pb.h>
-#include <google/bigtable/v2/data.pb.h>
 #include "absl/strings/str_format.h"
 #include "absl/types/optional.h"
 #include "absl/types/variant.h"
+#include "cell_view.h"
+#include "filter.h"
+#include "filtered_map.h"
+#include <google/bigtable/admin/v2/types.pb.h>
+#include <google/bigtable/v2/data.pb.h>
 #include <cassert>
 #include <chrono>
 #include <cstdint>

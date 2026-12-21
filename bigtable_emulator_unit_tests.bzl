@@ -13,7 +13,7 @@
 # limitations under the License.
 
 bigtable_emulator_unit_tests = [
-    "column_family_test.cc",
+    "in_memory/in_memory_column_family_test.cc",
     "conditional_mutations_test.cc",
     "drop_row_range_test.cc",
     "filter_test.cc",
