@@ -79,20 +79,6 @@ using std::string;
   return column_family;
 }
 
-::google::bigtable::admin::v2::Table CreateSchema(
-    std::string const& table_name,
-    std::map<std::string, ::google::bigtable::admin::v2::ColumnFamily> const&
-        column_families) {
-  ::google::bigtable::admin::v2::Table schema;
-
-  schema.set_name(table_name);
-  for (auto const& cf : column_families) {
-    (*schema.mutable_column_families())[cf.first] = cf.second;
-  }
-
-  return schema;
-}
-
 Status DeleteFromFamilies(
     std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
     std::string const& table_name, std::string const& row_key,
@@ -136,57 +122,6 @@ Status DeleteFromColumns(
   }
 
   return table->MutateRow(mutation_request);
-}
-
-Status HasCell(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-               std::string const& column_family, std::string const& row_key,
-               std::string const& column_qualifier, int64_t timestamp_micros,
-               std::string const& value) {
-  auto* utilities =
-      static_cast<InMemoryTableOperations*>(table->GetUtilities());
-  auto column_family_it = utilities->find(column_family);
-  if (column_family_it == utilities->end()) {
-    return NotFoundError(
-        "column family not found in table",
-        GCP_ERROR_INFO().WithMetadata("column family", column_family));
-  }
-
-  auto const& cf = column_family_it->second;
-  auto column_family_row_it = cf->find(row_key);
-  if (column_family_row_it == cf->end()) {
-    return NotFoundError("no row key found in column family",
-                         GCP_ERROR_INFO()
-                             .WithMetadata("row key", row_key)
-                             .WithMetadata("column family", column_family));
-  }
-
-  auto& column_family_row = column_family_row_it->second;
-  auto column_row_it = column_family_row.find(column_qualifier);
-  if (column_row_it == column_family_row.end()) {
-    return NotFoundError(
-        "no column found with qualifier",
-        GCP_ERROR_INFO().WithMetadata("column qualifier", column_qualifier));
-  }
-
-  auto& column_row = column_row_it->second;
-  auto timestamp_it =
-      column_row.find(std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::microseconds(timestamp_micros)));
-  if (timestamp_it == column_row.end()) {
-    return NotFoundError(
-        "timestamp not found",
-        GCP_ERROR_INFO().WithMetadata("timestamp",
-                                      absl::StrFormat("%d", timestamp_micros)));
-  }
-
-  if (timestamp_it->second != value) {
-    return NotFoundError("wrong value",
-                         GCP_ERROR_INFO()
-                             .WithMetadata("expected", value)
-                             .WithMetadata("found", timestamp_it->second));
-  }
-
-  return Status();
 }
 
 Status HasColumn(
@@ -256,29 +191,6 @@ StatusOr<std::map<std::chrono::microseconds, std::string>> GetColumn(
       column_row_it->second.begin(), column_row_it->second.end());
 
   return ret;
-}
-
-Status HasRow(std::shared_ptr<google::cloud::bigtable::emulator::Table>& table,
-              std::string const& column_family, std::string const& row_key) {
-  auto* utilities =
-      static_cast<InMemoryTableOperations*>(table->GetUtilities());
-  auto column_family_it = utilities->find(column_family);
-  if (column_family_it == utilities->end()) {
-    return NotFoundError(
-        "column family not found in table",
-        GCP_ERROR_INFO().WithMetadata("column family", column_family));
-  }
-
-  auto const& cf = column_family_it->second;
-  auto column_family_row_it = cf->find(row_key);
-  if (column_family_row_it == cf->end()) {
-    return NotFoundError("row key not found in column family",
-                         GCP_ERROR_INFO()
-                             .WithMetadata("row key", row_key)
-                             .WithMetadata("column family", column_family));
-  }
-
-  return Status();
 }
 
 // Test that SetCell does the right thing when it receives a zero or
