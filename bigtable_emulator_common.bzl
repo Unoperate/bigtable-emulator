@@ -28,7 +28,6 @@ bigtable_emulator_common_hdrs = [
     "server.h",
     "table.h",
     "table_operations.h",
-    "test_util.h",
     "to_grpc_status.h",
 ]
 
@@ -44,6 +43,5 @@ bigtable_emulator_common_srcs = [
     "server.cc",
     "table.cc",
     "table_operations.cc",
-    "test_util.cc",
     "to_grpc_status.cc",
 ]
