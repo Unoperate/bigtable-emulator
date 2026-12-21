@@ -99,6 +99,9 @@ class Table {
   Status DropRowRange(
       ::google::bigtable::admin::v2::DropRowRangeRequest const& request);
 
+  /// Closes the storage at shutdown. Afterwards the table behaves as deleted.
+  Status Close();
+
   // TODO(prawilny): make it follow appropriate convention so that nobody uses
   // it by accident. For testing only
   TableOperations* GetUtilities() { return operations_.get(); }
@@ -106,7 +109,7 @@ class Table {
   ~Table() = default;
 
  private:
-  /// NOT_FOUND after Delete(); UNAVAILABLE once the table is
+  /// NOT_FOUND after Delete() or Close(); UNAVAILABLE once the table is
   /// unavailable. Call with `mu_` held.
   StatusOr<emulator::DataOperations*> DataOperations() const;
   StatusOr<emulator::AdminOperations*> AdminOperations();
@@ -124,7 +127,7 @@ class Table {
   /// Data operations take it shared only if the backend allows concurrent
   /// data operations; admin operations take it exclusive.
   mutable absl::Mutex mu_;
-  /// Null after Delete().
+  /// Null after Delete() or Close().
   std::unique_ptr<TableOperations> operations_;
   std::atomic<bool> unavailable_{false};
 

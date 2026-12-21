@@ -15,6 +15,7 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_SERVER_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_EMULATOR_SERVER_H
 
+#include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include <cstdint>
 #include <memory>
@@ -31,8 +32,8 @@ class EmulatorServer {
 
   /// Return the port to which the server bound.
   virtual int bound_port() = 0;
-  /// Initiate shutting the server down.
-  virtual void Shutdown() = 0;
+  /// Stops serving, then closes every table.
+  virtual Status Shutdown() = 0;
   /// Wait until the server shuts down.
   virtual void Wait() = 0;
 };
