@@ -618,8 +618,6 @@ Status Table::SampleRowKeys(
 
 Status Table::DropRowRange(
     ::google::bigtable::admin::v2::DropRowRangeRequest const& request) {
-  absl::WriterMutexLock lock(&mu_);
-
   if (!request.has_row_key_prefix() &&
       !request.has_delete_all_data_from_table()) {
     return InvalidArgumentError(
@@ -628,14 +626,31 @@ Status Table::DropRowRange(
                                       request.DebugString()));
   }
 
-  auto maybe_operations = AdminOperations();
-  if (!maybe_operations) {
-    return maybe_operations.status();
+  auto const& row_key_prefix = request.row_key_prefix();
+  if (request.has_row_key_prefix()) {
+    if (row_key_prefix.size() > kMaxRowLen) {
+      return InvalidArgumentError(
+          "The row_key_prefix is longer than 4KiB",
+          GCP_ERROR_INFO().WithMetadata(
+              "row_key_prefix size",
+              absl::StrFormat("%zu", row_key_prefix.size())));
+    }
+    if (row_key_prefix.empty()) {
+      return InvalidArgumentError(
+          "Row prefix provided is empty.",
+          GCP_ERROR_INFO().WithMetadata("DropRowRange request",
+                                        request.DebugString()));
+    }
   }
-
   if (request.has_delete_all_data_from_table() &&
       !request.delete_all_data_from_table()) {
     return Status();
+  }
+
+  absl::WriterMutexLock lock(&mu_);
+  auto maybe_operations = AdminOperations();
+  if (!maybe_operations) {
+    return maybe_operations.status();
   }
 
   if (request.has_delete_all_data_from_table()) {
@@ -647,21 +662,6 @@ Status Table::DropRowRange(
       return status;
     }
     return Status();
-  }
-
-  auto const& row_key_prefix = request.row_key_prefix();
-  if (request.row_key_prefix().size() > kMaxRowLen) {
-    return InvalidArgumentError(
-        "The row_key_prefix is longer than 4KiB",
-        GCP_ERROR_INFO().WithMetadata(
-            "row_key_prefix size",
-            absl::StrFormat("%zu", request.row_key_prefix().size())));
-  }
-  if (row_key_prefix.empty()) {
-    return InvalidArgumentError(
-        "Row prefix provided is empty.",
-        GCP_ERROR_INFO().WithMetadata("DropRowRange request",
-                                      request.DebugString()));
   }
 
   Status status = (*maybe_operations)->DropRowRange(row_key_prefix);
