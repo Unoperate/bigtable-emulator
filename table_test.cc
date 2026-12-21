@@ -53,13 +53,13 @@ TEST(FilteredTableStream, Empty) {
 }
 
 TEST(FilteredTableStream, EmptyColumnFamilies) {
-  ColumnFamily fam1;
-  ColumnFamily fam2;
-  auto ffam1 = std::make_unique<FilteredColumnFamilyStream>(
+  InMemoryColumnFamily fam1;
+  InMemoryColumnFamily fam2;
+  auto ffam1 = std::make_unique<FilteredInMemoryColumnFamilyStream>(
       fam1, "fam1", std::make_unique<StringRangeSet>(StringRangeSet::All()));
-  auto ffam2 = std::make_unique<FilteredColumnFamilyStream>(
+  auto ffam2 = std::make_unique<FilteredInMemoryColumnFamilyStream>(
       fam2, "fam2", std::make_unique<StringRangeSet>(StringRangeSet::All()));
-  std::vector<std::unique_ptr<FilteredColumnFamilyStream>> fams;
+  std::vector<std::unique_ptr<FilteredInMemoryColumnFamilyStream>> fams;
   fams.emplace_back(std::move(ffam1));
   fams.emplace_back(std::move(ffam2));
   FilteredTableStream stream(std::move(fams));
@@ -69,15 +69,15 @@ TEST(FilteredTableStream, EmptyColumnFamilies) {
 TEST(FilteredTableStream, ColumnFamiliesAreFiltered) {
   using testing_util::chrono_literals::operator""_ms;
 
-  ColumnFamily fam1;
-  ColumnFamily fam2;
+  InMemoryColumnFamily fam1;
+  InMemoryColumnFamily fam2;
   fam1.SetCell("row0", "col0", 10_ms, "foo");
   fam2.SetCell("row0", "col0", 10_ms, "foo");
-  auto ffam1 = std::make_unique<FilteredColumnFamilyStream>(
+  auto ffam1 = std::make_unique<FilteredInMemoryColumnFamilyStream>(
       fam1, "fam1", std::make_unique<StringRangeSet>(StringRangeSet::All()));
-  auto ffam2 = std::make_unique<FilteredColumnFamilyStream>(
+  auto ffam2 = std::make_unique<FilteredInMemoryColumnFamilyStream>(
       fam2, "fam2", std::make_unique<StringRangeSet>(StringRangeSet::All()));
-  std::vector<std::unique_ptr<FilteredColumnFamilyStream>> fams;
+  std::vector<std::unique_ptr<FilteredInMemoryColumnFamilyStream>> fams;
   fams.emplace_back(std::move(ffam1));
   fams.emplace_back(std::move(ffam2));
   FilteredTableStream stream(std::move(fams));
@@ -90,15 +90,15 @@ TEST(FilteredTableStream, ColumnFamiliesAreFiltered) {
 TEST(FilteredTableStream, OnlyRightFamilyColumnsAreFiltered) {
   using testing_util::chrono_literals::operator""_ms;
 
-  ColumnFamily fam1;
-  ColumnFamily fam2;
+  InMemoryColumnFamily fam1;
+  InMemoryColumnFamily fam2;
   fam1.SetCell("row0", "col0", 10_ms, "foo");
   fam2.SetCell("row0", "col0", 10_ms, "foo");
-  auto ffam1 = std::make_unique<FilteredColumnFamilyStream>(
+  auto ffam1 = std::make_unique<FilteredInMemoryColumnFamilyStream>(
       fam1, "fam1", std::make_unique<StringRangeSet>(StringRangeSet::All()));
-  auto ffam2 = std::make_unique<FilteredColumnFamilyStream>(
+  auto ffam2 = std::make_unique<FilteredInMemoryColumnFamilyStream>(
       fam2, "fam2", std::make_unique<StringRangeSet>(StringRangeSet::All()));
-  std::vector<std::unique_ptr<FilteredColumnFamilyStream>> fams;
+  std::vector<std::unique_ptr<FilteredInMemoryColumnFamilyStream>> fams;
   fams.emplace_back(std::move(ffam1));
   fams.emplace_back(std::move(ffam2));
   FilteredTableStream stream(std::move(fams));
@@ -111,19 +111,19 @@ TEST(FilteredTableStream, OnlyRightFamilyColumnsAreFiltered) {
 TEST(FilteredTableStream, OtherFiltersArePropagated) {
   using testing_util::chrono_literals::operator""_ms;
 
-  ColumnFamily fam1;
-  ColumnFamily fam2;
+  InMemoryColumnFamily fam1;
+  InMemoryColumnFamily fam2;
   fam1.SetCell("row1", "col1", 10_ms, "foo");
   fam1.SetCell("row0", "col1", 10_ms, "foo");    // row key regex
   fam2.SetCell("row1", "col1", 10_ms, "foo");    // column family regex
   fam1.SetCell("row1", "col2", 10_ms, "foo");    // column qualifier regex
   fam1.SetCell("row1", "a1", 10_ms, "foo");      // column range
   fam1.SetCell("row1", "col1", 1000_ms, "foo");  // timestamp range
-  auto ffam1 = std::make_unique<FilteredColumnFamilyStream>(
+  auto ffam1 = std::make_unique<FilteredInMemoryColumnFamilyStream>(
       fam1, "fam1", std::make_unique<StringRangeSet>(StringRangeSet::All()));
-  auto ffam2 = std::make_unique<FilteredColumnFamilyStream>(
+  auto ffam2 = std::make_unique<FilteredInMemoryColumnFamilyStream>(
       fam2, "fam2", std::make_unique<StringRangeSet>(StringRangeSet::All()));
-  std::vector<std::unique_ptr<FilteredColumnFamilyStream>> fams;
+  std::vector<std::unique_ptr<FilteredInMemoryColumnFamilyStream>> fams;
   fams.emplace_back(std::move(ffam1));
   fams.emplace_back(std::move(ffam2));
   FilteredTableStream stream(std::move(fams));

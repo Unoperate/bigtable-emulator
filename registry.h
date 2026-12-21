@@ -36,7 +36,7 @@ namespace emulator {
  * This emulated cluster holds tables from all projects and instances - they are
  * merely components of table names.
  */
-class Cluster {
+class Registry {
  public:
   /**
    * Create a new table according to schema.

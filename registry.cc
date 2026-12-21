@@ -92,8 +92,8 @@ StatusOr<btadmin::Table> ApplyView(std::string const& table_name,
 
 }  // anonymous namespace
 
-StatusOr<btadmin::Table> Cluster::CreateTable(std::string const& table_name,
-                                              btadmin::Table schema) {
+StatusOr<btadmin::Table> Registry::CreateTable(std::string const& table_name,
+                                               btadmin::Table schema) {
   schema.set_name(table_name);
   std::cout << "Creating table " << table_name << std::endl;
   auto maybe_table = Table::Create(std::move(schema));
@@ -111,7 +111,7 @@ StatusOr<btadmin::Table> Cluster::CreateTable(std::string const& table_name,
   return (*maybe_table)->GetSchema();
 }
 
-StatusOr<std::vector<btadmin::Table>> Cluster::ListTables(
+StatusOr<std::vector<btadmin::Table>> Registry::ListTables(
     std::string const& instance_name, btadmin::Table_View view) const {
   std::map<std::string, std::shared_ptr<Table>> table_by_name_copy;
   {
@@ -136,8 +136,8 @@ StatusOr<std::vector<btadmin::Table>> Cluster::ListTables(
   return res;
 }
 
-StatusOr<btadmin::Table> Cluster::GetTable(std::string const& table_name,
-                                           btadmin::Table_View view) const {
+StatusOr<btadmin::Table> Registry::GetTable(std::string const& table_name,
+                                            btadmin::Table_View view) const {
   std::shared_ptr<Table> found_table;
   {
     std::lock_guard<std::mutex> lock(mu_);
@@ -151,7 +151,7 @@ StatusOr<btadmin::Table> Cluster::GetTable(std::string const& table_name,
   return ApplyView(table_name, *found_table, view, btadmin::Table::SCHEMA_VIEW);
 }
 
-Status Cluster::DeleteTable(std::string const& table_name) {
+Status Registry::DeleteTable(std::string const& table_name) {
   {
     std::lock_guard<std::mutex> lock(mu_);
     auto it = table_by_name_.find(table_name);
@@ -169,12 +169,12 @@ Status Cluster::DeleteTable(std::string const& table_name) {
   return Status();
 }
 
-bool Cluster::HasTable(std::string const& table_name) const {
+bool Registry::HasTable(std::string const& table_name) const {
   std::lock_guard<std::mutex> lock(mu_);
   return table_by_name_.find(table_name) != table_by_name_.end();
 }
 
-StatusOr<std::shared_ptr<Table>> Cluster::FindTable(
+StatusOr<std::shared_ptr<Table>> Registry::FindTable(
     std::string const& table_name) {
   {
     std::lock_guard<std::mutex> lock(mu_);

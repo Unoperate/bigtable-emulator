@@ -84,13 +84,14 @@ class Table : public std::enable_shared_from_this<Table> {
   ReadModifyWriteRow(
       google::bigtable::v2::ReadModifyWriteRowRequest const& request);
 
-  std::map<std::string, std::shared_ptr<ColumnFamily>>::iterator begin() {
+  std::map<std::string, std::shared_ptr<InMemoryColumnFamily>>::iterator
+  begin() {
     return column_families_.begin();
   }
-  std::map<std::string, std::shared_ptr<ColumnFamily>>::iterator end() {
+  std::map<std::string, std::shared_ptr<InMemoryColumnFamily>>::iterator end() {
     return column_families_.end();
   }
-  std::map<std::string, std::shared_ptr<ColumnFamily>>::iterator find(
+  std::map<std::string, std::shared_ptr<InMemoryColumnFamily>>::iterator find(
       std::string const& column_family) {
     return column_families_.find(column_family);
   }
@@ -107,10 +108,10 @@ class Table : public std::enable_shared_from_this<Table> {
  private:
   Table() = default;
   friend class RowSetIterator;
-  friend class RowTransaction;
+  friend class InMemoryRowTransaction;
 
   template <typename MESSAGE>
-  StatusOr<std::reference_wrapper<ColumnFamily>> FindColumnFamily(
+  StatusOr<std::reference_wrapper<InMemoryColumnFamily>> FindColumnFamily(
       MESSAGE const& message) const;
   bool IsDeleteProtectedNoLock() const;
   Status Construct(google::bigtable::admin::v2::Table schema);
@@ -121,32 +122,32 @@ class Table : public std::enable_shared_from_this<Table> {
 
   mutable std::mutex mu_;
   google::bigtable::admin::v2::Table schema_;
-  std::map<std::string, std::shared_ptr<ColumnFamily>> column_families_;
+  std::map<std::string, std::shared_ptr<InMemoryColumnFamily>> column_families_;
 };
 
 struct RestoreValue {
-  ColumnFamily& column_family;
+  InMemoryColumnFamily& column_family;
   std::string column_qualifier;
   std::chrono::microseconds timestamp;
   std::string value;
 };
 
 struct DeleteValue {
-  ColumnFamily& column_family;
+  InMemoryColumnFamily& column_family;
   std::string column_qualifier;
   std::chrono::microseconds timestamp;
 };
 
-class RowTransaction {
+class InMemoryRowTransaction {
  public:
-  explicit RowTransaction(std::shared_ptr<Table> table,
-                          std::string const& row_key)
+  explicit InMemoryRowTransaction(std::shared_ptr<Table> table,
+                                  std::string const& row_key)
       : row_key_(row_key) {
     table_ = std::move(table);
     committed_ = false;
   };
 
-  ~RowTransaction() {
+  ~InMemoryRowTransaction() {
     if (!committed_) {
       Undo();
     }
@@ -193,29 +194,32 @@ class RowTransaction {
 google::bigtable::v2::ReadModifyWriteRowResponse
 FamiliesToReadModifyWriteResponse(
     std::string const& row_key,
-    std::map<std::string, ColumnFamily> const& families);
+    std::map<std::string, InMemoryColumnFamily> const& families);
 
 /**
  * A `AbstractCellStreamImpl` which streams filtered contents of the table.
  *
- * Underneath is essentially a collection of `FilteredColumnFamilyStream`s.
- * All filters applied to `FilteredColumnFamilyStream` are propagated to the
- * underlying `FilteredColumnFamilyStream`, except for `FamilyNameRegex`, which
- * is handled by this subclass.
+ * Underneath is essentially a collection of
+ * `FilteredInMemoryColumnFamilyStream`s. All filters applied to
+ * `FilteredInMemoryColumnFamilyStream` are propagated to the underlying
+ * `FilteredInMemoryColumnFamilyStream`, except for `FamilyNameRegex`, which is
+ * handled by this subclass.
  *
  * This class is public only to enable testing.
  */
 class FilteredTableStream : public MergeCellStreams {
  public:
   explicit FilteredTableStream(
-      std::vector<std::unique_ptr<FilteredColumnFamilyStream>> cf_streams)
+      std::vector<std::unique_ptr<FilteredInMemoryColumnFamilyStream>>
+          cf_streams)
       : MergeCellStreams(CreateCellStreams(std::move(cf_streams))) {}
 
   bool ApplyFilter(InternalFilter const& internal_filter) override;
 
  private:
   static std::vector<CellStream> CreateCellStreams(
-      std::vector<std::unique_ptr<FilteredColumnFamilyStream>> cf_streams);
+      std::vector<std::unique_ptr<FilteredInMemoryColumnFamilyStream>>
+          cf_streams);
 };
 
 }  // namespace emulator

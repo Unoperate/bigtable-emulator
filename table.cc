@@ -113,15 +113,15 @@ Status Table::Construct(google::bigtable::admin::v2::Table schema) {
     }
 
     if (opt_value_type.has_value()) {
-      auto cf =
-          ColumnFamily::ConstructAggregateColumnFamily(opt_value_type.value());
+      auto cf = InMemoryColumnFamily::ConstructAggregateColumnFamily(
+          opt_value_type.value());
       if (!cf) {
         return cf.status();
       }
       column_families_.emplace(column_family_def.first, cf.value());
     } else {
       column_families_.emplace(column_family_def.first,
-                               std::make_shared<ColumnFamily>());
+                               std::make_shared<InMemoryColumnFamily>());
     }
   }
 
@@ -200,18 +200,18 @@ StatusOr<btadmin::Table> Table::ModifyColumnFamilies(
                                     FieldMaskUtil::MergeOptions(),
                                     &(cf_it->second));
     } else if (modification.has_create()) {
-      std::shared_ptr<ColumnFamily> cf;
+      std::shared_ptr<InMemoryColumnFamily> cf;
       // Have we been asked to create an aggregate column family?
       if (modification.create().has_value_type()) {
         auto value_type = modification.create().value_type();
         auto maybe_cf =
-            ColumnFamily::ConstructAggregateColumnFamily(value_type);
+            InMemoryColumnFamily::ConstructAggregateColumnFamily(value_type);
         if (!maybe_cf) {
           return maybe_cf.status();
         }
         cf = std::move(maybe_cf.value());
       } else {
-        cf = std::make_shared<ColumnFamily>();
+        cf = std::make_shared<InMemoryColumnFamily>();
       }
       if (!new_column_families.emplace(modification.id(), cf).second) {
         return AlreadyExistsError(
@@ -278,7 +278,7 @@ Status Table::Update(google::bigtable::admin::v2::Table const& new_schema,
 }
 
 template <typename MESSAGE>
-StatusOr<std::reference_wrapper<ColumnFamily>> Table::FindColumnFamily(
+StatusOr<std::reference_wrapper<InMemoryColumnFamily>> Table::FindColumnFamily(
     MESSAGE const& message) const {
   auto column_family_it = column_families_.find(message.family_name());
   if (column_family_it == column_families_.end()) {
@@ -308,7 +308,7 @@ Status Table::DoMutationsWithPossibleRollback(
                                       absl::StrFormat("%zu", row_key.size())));
   }
 
-  RowTransaction row_transaction(this->get(), row_key);
+  InMemoryRowTransaction row_transaction(this->get(), row_key);
 
   for (auto const& mutation : mutations) {
     if (mutation.has_set_cell()) {
@@ -397,11 +397,13 @@ StatusOr<CellStream> Table::CreateCellStream(
     std::shared_ptr<StringRangeSet> range_set,
     absl::optional<google::bigtable::v2::RowFilter> maybe_row_filter) const {
   auto table_stream_ctor = [range_set = std::move(range_set), this] {
-    std::vector<std::unique_ptr<FilteredColumnFamilyStream>> per_cf_streams;
+    std::vector<std::unique_ptr<FilteredInMemoryColumnFamilyStream>>
+        per_cf_streams;
     per_cf_streams.reserve(column_families_.size());
     for (auto const& column_family : column_families_) {
-      per_cf_streams.emplace_back(std::make_unique<FilteredColumnFamilyStream>(
-          *column_family.second, column_family.first, range_set));
+      per_cf_streams.emplace_back(
+          std::make_unique<FilteredInMemoryColumnFamilyStream>(
+              *column_family.second, column_family.first, range_set));
     }
     return CellStream(
         std::make_unique<FilteredTableStream>(std::move(per_cf_streams)));
@@ -422,8 +424,8 @@ bool FilteredTableStream::ApplyFilter(InternalFilter const& internal_filter) {
   // internal_filter is either FamilyNameRegex or ColumnRange
   for (auto stream_it = unfinished_streams_.begin();
        stream_it != unfinished_streams_.end();) {
-    auto* cf_stream =
-        dynamic_cast<FilteredColumnFamilyStream*>(&(*stream_it)->impl());
+    auto* cf_stream = dynamic_cast<FilteredInMemoryColumnFamilyStream*>(
+        &(*stream_it)->impl());
     assert(cf_stream);
 
     if ((absl::holds_alternative<FamilyNameRegex>(internal_filter) &&
@@ -450,7 +452,8 @@ bool FilteredTableStream::ApplyFilter(InternalFilter const& internal_filter) {
 }
 
 std::vector<CellStream> FilteredTableStream::CreateCellStreams(
-    std::vector<std::unique_ptr<FilteredColumnFamilyStream>> cf_streams) {
+    std::vector<std::unique_ptr<FilteredInMemoryColumnFamilyStream>>
+        cf_streams) {
   std::vector<CellStream> res;
   res.reserve(cf_streams.size());
   for (auto& stream : cf_streams) {
@@ -783,7 +786,7 @@ Status Table::DropRowRange(
 
   if (request.has_delete_all_data_from_table()) {
     for (auto& column_family : column_families_) {
-      column_family.second->clear();
+      column_family.second->RemoveAllDataFromColumnFamily();
     }
 
     return Status();
@@ -830,7 +833,7 @@ Table::ReadModifyWriteRow(
 
   std::lock_guard<std::mutex> lock(mu_);
 
-  RowTransaction row_transaction(this->get(), request.row_key());
+  InMemoryRowTransaction row_transaction(this->get(), request.row_key());
 
   auto maybe_response = row_transaction.ReadModifyWriteRow(request);
   if (!maybe_response) {
@@ -843,7 +846,7 @@ Table::ReadModifyWriteRow(
 }
 
 // NOLINTBEGIN(readability-convert-member-functions-to-static)
-Status RowTransaction::AddToCell(
+Status InMemoryRowTransaction::AddToCell(
     ::google::bigtable::v2::Mutation_AddToCell const& add_to_cell,
     absl::optional<std::chrono::microseconds> timestamp_override) {
   auto status = table_->FindColumnFamily(add_to_cell);
@@ -938,7 +941,7 @@ Status RowTransaction::AddToCell(
   return Status();
 }
 
-Status RowTransaction::MergeToCell(
+Status InMemoryRowTransaction::MergeToCell(
     ::google::bigtable::v2::Mutation_MergeToCell const& merge_to_cell) {
   return UnimplementedError(
       "Unsupported mutation type.",
@@ -946,7 +949,7 @@ Status RowTransaction::MergeToCell(
 }
 // NOLINTEND(readability-convert-member-functions-to-static)
 
-Status RowTransaction::DeleteFromColumn(
+Status InMemoryRowTransaction::DeleteFromColumn(
     ::google::bigtable::v2::Mutation_DeleteFromColumn const&
         delete_from_column) {
   auto maybe_column_family = table_->FindColumnFamily(delete_from_column);
@@ -988,7 +991,7 @@ Status RowTransaction::DeleteFromColumn(
   return Status();
 }
 
-Status RowTransaction::DeleteFromRow() {
+Status InMemoryRowTransaction::DeleteFromRow() {
   bool row_existed;
   for (auto& column_family : table_->column_families_) {
     auto deleted_columns = column_family.second->DeleteRow(row_key_);
@@ -1012,7 +1015,7 @@ Status RowTransaction::DeleteFromRow() {
                        GCP_ERROR_INFO().WithMetadata("row", row_key_));
 }
 
-Status RowTransaction::DeleteFromFamily(
+Status InMemoryRowTransaction::DeleteFromFamily(
     ::google::bigtable::v2::Mutation_DeleteFromFamily const&
         delete_from_family) {
   // If the request references an incorrect schema (non-existent
@@ -1057,7 +1060,7 @@ Status RowTransaction::DeleteFromFamily(
 // timestamp_override, if provided, will be used instead of
 // set_cell.timestamp. The override is used to set the timestamp to
 // the server time in case a timestamp <= 0 is provided.
-Status RowTransaction::SetCell(
+Status InMemoryRowTransaction::SetCell(
     ::google::bigtable::v2::Mutation_SetCell const& set_cell,
     absl::optional<std::chrono::microseconds> timestamp_override) {
   auto maybe_column_family = table_->FindColumnFamily(set_cell);
@@ -1097,11 +1100,11 @@ Status RowTransaction::SetCell(
 // and also updates the tmp_families temporary table (containing only
 // one row) with the modified cell for later return.
 void ProcessReadModifyWriteResult(
-    ColumnFamily& column_family, std::string const& row_key,
+    InMemoryColumnFamily& column_family, std::string const& row_key,
     std::stack<absl::variant<DeleteValue, RestoreValue>>& undo,
     google::bigtable::v2::ReadModifyWriteRule const& rule,
     ReadModifyWriteCellResult& result,
-    std::map<std::string, ColumnFamily>& tmp_families) {
+    std::map<std::string, InMemoryColumnFamily>& tmp_families) {
   if (result.maybe_old_value.has_value()) {
     // We overwrote a cell, we need to record a RestoreValue in the undo log
     RestoreValue restore_value{column_family, rule.column_qualifier(),
@@ -1125,7 +1128,7 @@ void ProcessReadModifyWriteResult(
 google::bigtable::v2::ReadModifyWriteRowResponse
 FamiliesToReadModifyWriteResponse(
     std::string const& row_key,
-    std::map<std::string, ColumnFamily> const& families) {
+    std::map<std::string, InMemoryColumnFamily> const& families) {
   google::bigtable::v2::ReadModifyWriteRowResponse resp;
   auto* row = resp.mutable_row();
   row->set_key(row_key);
@@ -1150,7 +1153,7 @@ FamiliesToReadModifyWriteResponse(
 }
 
 StatusOr<::google::bigtable::v2::ReadModifyWriteRowResponse>
-RowTransaction::ReadModifyWriteRow(
+InMemoryRowTransaction::ReadModifyWriteRow(
     google::bigtable::v2::ReadModifyWriteRowRequest const& request) {
   if (row_key_.empty()) {
     return InvalidArgumentError(
@@ -1161,7 +1164,7 @@ RowTransaction::ReadModifyWriteRow(
   // tmp_families is a small one row mini table used to accumulate
   // changed cells efficiently for later return in the row returned by
   // the RPC.
-  std::map<std::string, ColumnFamily> tmp_families;
+  std::map<std::string, InMemoryColumnFamily> tmp_families;
 
   for (auto const& rule : request.rules()) {
     auto maybe_column_family = table_->FindColumnFamily(rule);
@@ -1200,7 +1203,7 @@ RowTransaction::ReadModifyWriteRow(
   return FamiliesToReadModifyWriteResponse(row_key_, tmp_families);
 }
 
-void RowTransaction::Undo() {
+void InMemoryRowTransaction::Undo() {
   auto row_key = row_key_;
 
   while (!undo_.empty()) {
