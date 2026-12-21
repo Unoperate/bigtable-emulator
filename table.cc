@@ -29,6 +29,7 @@
 #include "range_set.h"
 #include "re2/re2.h"
 #include "row_streamer.h"
+#include "to_grpc_status.h"
 #include <google/bigtable/admin/v2/bigtable_table_admin.pb.h>
 #include <google/bigtable/admin/v2/table.pb.h>
 #include <google/bigtable/admin/v2/types.pb.h>
@@ -295,6 +296,39 @@ Status Table::MutateRow(google::bigtable::v2::MutateRowRequest const& request) {
 
   return DoMutationsWithPossibleRollback(request.row_key(),
                                          request.mutations());
+}
+
+Status Table::MutateRows(
+    google::bigtable::v2::MutateRowsRequest const& request,
+    grpc::ServerWriter<google::bigtable::v2::MutateRowsResponse>* writer) {
+  int64_t index = 0;
+  google::bigtable::v2::MutateRowsResponse response;
+
+  for (auto const& entry : request.entries()) {
+    response.Clear();
+
+    Status status;
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      status =
+          DoMutationsWithPossibleRollback(entry.row_key(), entry.mutations());
+    }
+
+    auto* response_entry = response.add_entries();
+    response_entry->set_index(index++);
+    auto* s = response_entry->mutable_status();
+    *s = ToGoogleRPCStatus(status);
+
+    if (index == request.entries_size()) {
+      auto opts = grpc::WriteOptions();
+      opts.set_last_message();
+      writer->WriteLast(response, opts);
+    } else {
+      writer->Write(response);
+    }
+  }
+
+  return Status();
 }
 
 // NOLINTBEGIN(readability-function-cognitive-complexity)

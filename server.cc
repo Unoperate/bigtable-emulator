@@ -97,31 +97,7 @@ class EmulatorService final : public btproto::Bigtable::Service {
       return ToGrpcStatus(maybe_table.status());
     }
 
-    int64_t index = 0;
-    google::bigtable::v2::MutateRowsResponse response;
-
-    for (auto const& entry : request->entries()) {
-      response.Clear();
-
-      auto status = (*maybe_table)
-                        ->DoMutationsWithPossibleRollbackLocked(
-                            entry.row_key(), entry.mutations());
-
-      auto* response_entry = response.add_entries();
-      response_entry->set_index(index++);
-      auto* s = response_entry->mutable_status();
-      *s = ToGoogleRPCStatus(status);
-
-      if (index == request->entries_size()) {
-        auto opts = grpc::WriteOptions();
-        opts.set_last_message();
-        writer->WriteLast(response, opts);
-      } else {
-        writer->Write(response);
-      }
-    }
-
-    return grpc::Status::OK;
+    return ToGrpcStatus((*maybe_table)->MutateRows(*request, writer));
   }
 
   grpc::Status CheckAndMutateRow(
