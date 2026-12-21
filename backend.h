@@ -35,6 +35,7 @@ struct RestoredTable {
   std::unique_ptr<TableOperations> operations;
 };
 
+/// Creates, restores and destroys table storage. Owned by Registry.
 class Backend {
  public:
   virtual ~Backend() = default;
@@ -44,6 +45,9 @@ class Backend {
 
   virtual StatusOr<std::unique_ptr<TableOperations>> CreateTable(
       google::bigtable::admin::v2::Table const& schema) = 0;
+
+  /// Frees the storage of a table detached by Table::Delete().
+  virtual void DestroyTable(std::unique_ptr<TableOperations> operations) = 0;
 };
 
 }  // namespace emulator

@@ -71,10 +71,14 @@ class Table {
   StatusOr<google::bigtable::admin::v2::Table> ModifyColumnFamilies(
       google::bigtable::admin::v2::ModifyColumnFamiliesRequest const& request);
 
-  bool IsDeleteProtected() const;
+  /// Checks deletion protection, commits the deletion and detaches the
+  /// storage, which the caller hands to Backend::DestroyTable().
+  StatusOr<std::unique_ptr<TableOperations>> Delete();
 
+  // Data API.
   StatusOr<google::bigtable::v2::CheckAndMutateRowResponse> CheckAndMutateRow(
       google::bigtable::v2::CheckAndMutateRowRequest const& request);
+
   Status MutateRow(google::bigtable::v2::MutateRowRequest const& request);
 
   Status MutateRows(
@@ -99,12 +103,14 @@ class Table {
   // it by accident. For testing only
   TableOperations* GetUtilities() { return operations_.get(); }
 
+  ~Table() = default;
+
  private:
-  /// UNAVAILABLE once the table is unavailable. Call with `mu_` held.
+  /// NOT_FOUND after Delete(); UNAVAILABLE once the table is
+  /// unavailable. Call with `mu_` held.
   StatusOr<emulator::DataOperations*> DataOperations() const;
   StatusOr<emulator::AdminOperations*> AdminOperations();
 
-  bool IsDeleteProtectedNoLock() const;
   void PublishSchema(google::bigtable::admin::v2::Table new_schema);
 
   Status DoMutationsWithPossibleRollback(
@@ -118,6 +124,7 @@ class Table {
   /// Data operations take it shared only if the backend allows concurrent
   /// data operations; admin operations take it exclusive.
   mutable absl::Mutex mu_;
+  /// Null after Delete().
   std::unique_ptr<TableOperations> operations_;
   std::atomic<bool> unavailable_{false};
 

@@ -94,7 +94,8 @@ class DataLock {
 Table::Table(std::string name, btadmin::Table schema,
              std::unique_ptr<TableOperations> operations)
     : name_(std::move(name)),
-      concurrent_data_operations_(operations->AllowsConcurrentDataOperations()),
+      concurrent_data_operations_(operations &&
+                                  operations->AllowsConcurrentDataOperations()),
       operations_(std::move(operations)),
       schema_(std::make_shared<btadmin::Table const>(std::move(schema))) {}
 
@@ -105,6 +106,10 @@ std::shared_ptr<btadmin::Table const> Table::Schema() const {
 // TODO(prawilny): add helpers that take the lock, get the operations and mark
 // the table unavailable, to remove the repeated status checks below.
 StatusOr<DataOperations*> Table::DataOperations() const {
+  if (!operations_) {
+    return NotFoundError("No such table",
+                         GCP_ERROR_INFO().WithMetadata("table_name", name_));
+  }
   auto status = CheckAvailable();
   if (!status.ok()) {
     return status;
@@ -564,13 +569,25 @@ Status Table::ReadRows(google::bigtable::v2::ReadRowsRequest const& request,
   return Status();
 }
 
-bool Table::IsDeleteProtected() const {
-  absl::ReaderMutexLock lock(&mu_);
-  return IsDeleteProtectedNoLock();
-}
-
-bool Table::IsDeleteProtectedNoLock() const {
-  return Schema()->deletion_protection();
+StatusOr<std::unique_ptr<TableOperations>> Table::Delete() {
+  absl::WriterMutexLock lock(&mu_);
+  auto maybe_operations = AdminOperations();
+  if (!maybe_operations) {
+    return maybe_operations.status();
+  }
+  if (Schema()->deletion_protection()) {
+    return FailedPreconditionError(
+        "The table has deletion protection.",
+        GCP_ERROR_INFO().WithMetadata("table_name", name_));
+  }
+  auto status = operations_->CommitDeletion();
+  if (!status.ok()) {
+    if (status.code() == StatusCode::kUnavailable) {
+      MarkUnavailable();
+    }
+    return status;
+  }
+  return std::move(operations_);
 }
 
 Status Table::SampleRowKeys(

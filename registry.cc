@@ -173,20 +173,27 @@ StatusOr<btadmin::Table> Registry::GetTable(std::string const& table_name,
 }
 
 Status Registry::DeleteTable(std::string const& table_name) {
+  auto maybe_table = FindTable(table_name);
+  if (!maybe_table) {
+    return maybe_table.status();
+  }
+  auto& doomed = *maybe_table;
+
+  // Waits for the requests running on the table, then detaches its storage.
+  auto maybe_operations = doomed->Delete();
+  if (!maybe_operations) {
+    return maybe_operations.status();
+  }
+
   {
     std::lock_guard<std::mutex> lock(mu_);
     auto it = table_by_name_.find(table_name);
-    if (it == table_by_name_.end()) {
-      return NotFoundError("No such table.", GCP_ERROR_INFO().WithMetadata(
-                                                 "table_name", table_name));
+    if (it != table_by_name_.end() && it->second == doomed) {
+      table_by_name_.erase(it);
     }
-    if (it->second->IsDeleteProtected()) {
-      return FailedPreconditionError(
-          "The table has deletion protection.",
-          GCP_ERROR_INFO().WithMetadata("table_name", table_name));
-    }
-    table_by_name_.erase(it);
   }
+
+  backend_->DestroyTable(*std::move(maybe_operations));
   return Status();
 }
 
