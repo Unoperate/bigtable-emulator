@@ -18,6 +18,7 @@
 #include "google/cloud/status_or.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "absl/strings/str_format.h"
+#include "absl/types/optional.h"
 #include "in_memory/in_memory_backend.h"
 #include "in_memory/in_memory_column_family.h"
 #include "table.h"
@@ -32,6 +33,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -642,11 +644,11 @@ TEST(TransactionRollback, DeleteFromFamilyRollback) {
   ASSERT_STATUS_OK(HasRow(table, column_family_name, row_key));
 }
 
-::google::bigtable::v2::TimestampRange* NewTimestampRange(int64_t start,
-                                                          int64_t end) {
+::google::bigtable::v2::TimestampRange* NewTimestampRange(
+    int64_t start, absl::optional<int64_t> end) {
   auto* range = new (::google::bigtable::v2::TimestampRange);
   range->set_start_timestamp_micros(start);
-  range->set_end_timestamp_micros(end);
+  if (end.has_value()) range->set_end_timestamp_micros(*end);
 
   return range;
 }
@@ -691,6 +693,227 @@ TEST(TransactionRollback, DeleteFromColumnBasicFunction) {
 
   status = HasColumn(table, column_family_name, row_key, column_qualifier);
   ASSERT_EQ(false, status.ok());
+}
+
+TEST(TransactionRollback, DeleteFromColumnDoesntDeleteAcrossRows) {
+  auto const* const table_name = "projects/test/instances/test/tables/test";
+  auto const* const row_key_a = "a";
+  auto const* const row_key_b = "b";
+  auto const* const column_family_name = "test";
+  auto const* const column_qualifier = "test";
+  auto const* data = "test";
+
+  std::vector<std::string> column_families = {column_family_name};
+  auto maybe_table = CreateTable(table_name, column_families);
+
+  ASSERT_STATUS_OK(maybe_table);
+  auto table = maybe_table.value();
+
+  std::vector<SetCellParams> v = {
+      {column_family_name, column_qualifier, 1000, data},
+      {column_family_name, column_qualifier, 2000, data},
+      {column_family_name, column_qualifier, 3000, data},
+  };
+
+  ASSERT_STATUS_OK(SetCells(table, table_name, row_key_a, v));
+  ASSERT_STATUS_OK(SetCells(table, table_name, row_key_b, v));
+  for (auto const* row_key : {row_key_a, row_key_b}) {
+    for (int64_t ts : {1000, 2000, 3000}) {
+      ASSERT_STATUS_OK(HasCell(table, column_family_name, row_key,
+                               column_qualifier, ts, data));
+    }
+  }
+
+  std::vector<DeleteFromColumnParams> dv = {
+      {column_family_name, column_qualifier,
+       NewTimestampRange(v[0].timestamp_micros, v[2].timestamp_micros + 1000)}};
+
+  ASSERT_STATUS_OK(DeleteFromColumns(table, table_name, row_key_b, dv));
+
+  ASSERT_THAT(HasColumn(table, column_family_name, row_key_b, column_qualifier),
+              StatusIs(StatusCode::kNotFound));
+  ASSERT_STATUS_OK(
+      HasColumn(table, column_family_name, row_key_a, column_qualifier));
+}
+
+TEST(TransactionRollback, DeleteFromColumnWithoutTimeRange) {
+  auto const* const table_name = "projects/test/instances/test/tables/test";
+  auto const* const row_key = "a";
+  auto const* const column_family_name = "test";
+  auto const* const column_qualifier = "test";
+  auto const* data = "test";
+
+  std::vector<std::string> column_families = {column_family_name};
+  auto maybe_table = CreateTable(table_name, column_families);
+
+  ASSERT_STATUS_OK(maybe_table);
+  auto table = maybe_table.value();
+
+  std::vector<SetCellParams> v = {
+      {column_family_name, column_qualifier, 1000, data},
+      {column_family_name, column_qualifier, 2000, data},
+      {column_family_name, column_qualifier, 3000, data},
+  };
+
+  ASSERT_STATUS_OK(SetCells(table, table_name, row_key, v));
+  for (int64_t ts : {1000, 2000, 3000}) {
+    ASSERT_STATUS_OK(HasCell(table, column_family_name, row_key,
+                             column_qualifier, ts, data));
+  }
+
+  std::vector<DeleteFromColumnParams> dv = {
+      {column_family_name, column_qualifier, nullptr}};
+
+  ASSERT_STATUS_OK(DeleteFromColumns(table, table_name, row_key, dv));
+
+  ASSERT_THAT(HasColumn(table, column_family_name, row_key, column_qualifier),
+              StatusIs(StatusCode::kNotFound));
+}
+
+TEST(TransactionRollback, DeleteFromColumnWithUnspecifiedEndTimestamp) {
+  auto const* const table_name = "projects/test/instances/test/tables/test";
+  auto const* const row_key = "a";
+  auto const* const column_family_name = "test";
+  auto const* const column_qualifier = "test";
+  auto const* data = "test";
+
+  std::vector<std::string> column_families = {column_family_name};
+  auto maybe_table = CreateTable(table_name, column_families);
+
+  ASSERT_STATUS_OK(maybe_table);
+  auto table = maybe_table.value();
+
+  std::vector<SetCellParams> v = {
+      {column_family_name, column_qualifier, 1000, data},
+      {column_family_name, column_qualifier, 2000, data},
+      {column_family_name, column_qualifier, 3000, data},
+  };
+
+  ASSERT_STATUS_OK(SetCells(table, table_name, row_key, v));
+  for (int64_t ts : {1000, 2000, 3000}) {
+    ASSERT_STATUS_OK(HasCell(table, column_family_name, row_key,
+                             column_qualifier, ts, data));
+  }
+
+  std::vector<DeleteFromColumnParams> dv = {
+      {column_family_name, column_qualifier,
+       NewTimestampRange(v[1].timestamp_micros, absl::nullopt)}};
+
+  ASSERT_STATUS_OK(DeleteFromColumns(table, table_name, row_key, dv));
+
+  ASSERT_STATUS_OK(HasCell(table, column_family_name, row_key, column_qualifier,
+                           1000, data));
+  for (int64_t ts : {2000, 3000}) {
+    ASSERT_THAT(
+        HasCell(table, column_family_name, row_key, column_qualifier, ts, data),
+        StatusIs(StatusCode::kNotFound));
+  }
+}
+
+TEST(TransactionRollback, DeleteFromColumnOnlyDeletesTargetColumn) {
+  auto const* const table_name = "projects/test/instances/test/tables/test";
+  auto const* data = "test";
+
+  std::vector<std::string> column_families = {"test", "other"};
+  auto maybe_table = CreateTable(table_name, column_families);
+
+  ASSERT_STATUS_OK(maybe_table);
+  auto table = maybe_table.value();
+
+  std::vector<SetCellParams> row_a = {
+      {"test", "test", 1000, data},
+      {"test", "test2", 1000, data},
+      {"other", "test", 1000, data},
+  };
+  std::vector<SetCellParams> row_ab = {{"test", "test", 1000, data}};
+  ASSERT_STATUS_OK(SetCells(table, table_name, "a", row_a));
+  ASSERT_STATUS_OK(SetCells(table, table_name, "ab", row_ab));
+
+  std::vector<DeleteFromColumnParams> dv = {{"test", "test", nullptr}};
+  ASSERT_STATUS_OK(DeleteFromColumns(table, table_name, "a", dv));
+
+  ASSERT_THAT(HasColumn(table, "test", "a", "test"),
+              StatusIs(StatusCode::kNotFound));
+  ASSERT_STATUS_OK(HasCell(table, "test", "a", "test2", 1000, data));
+  ASSERT_STATUS_OK(HasCell(table, "other", "a", "test", 1000, data));
+  ASSERT_STATUS_OK(HasCell(table, "test", "ab", "test", 1000, data));
+}
+
+TEST(TransactionRollback, DeleteFromColumnDeletesCellSetInSameRequest) {
+  auto const* const table_name = "projects/test/instances/test/tables/test";
+  auto const* const row_key = "a";
+  auto const* const column_family_name = "test";
+  auto const* const column_qualifier = "test";
+
+  std::vector<std::string> column_families = {column_family_name};
+  auto maybe_table = CreateTable(table_name, column_families);
+
+  ASSERT_STATUS_OK(maybe_table);
+  auto table = maybe_table.value();
+
+  ::google::bigtable::v2::MutateRowRequest request;
+  request.set_table_name(table_name);
+  request.set_row_key(row_key);
+  auto* set_cell = request.add_mutations()->mutable_set_cell();
+  set_cell->set_family_name(column_family_name);
+  set_cell->set_column_qualifier(column_qualifier);
+  set_cell->set_timestamp_micros(1000);
+  set_cell->set_value("test");
+  auto* delete_from_column =
+      request.add_mutations()->mutable_delete_from_column();
+  delete_from_column->set_family_name(column_family_name);
+  delete_from_column->set_column_qualifier(column_qualifier);
+
+  ASSERT_STATUS_OK(table->MutateRow(request));
+
+  ASSERT_THAT(HasColumn(table, column_family_name, row_key, column_qualifier),
+              StatusIs(StatusCode::kNotFound));
+}
+
+TEST(TransactionRollback, DeleteFromColumnPartial) {
+  auto const* const table_name = "projects/test/instances/test/tables/test";
+  auto const* const row_key = "a";
+  auto const* const column_family_name = "test";
+  auto const* const column_qualifier = "test";
+  auto const* data = "test";
+
+  std::vector<std::string> column_families = {column_family_name};
+  auto maybe_table = CreateTable(table_name, column_families);
+
+  ASSERT_STATUS_OK(maybe_table);
+  auto table = maybe_table.value();
+
+  std::vector<SetCellParams> v = {
+      {column_family_name, column_qualifier, 1000, data},
+      {column_family_name, column_qualifier, 2000, data},
+      {column_family_name, column_qualifier, 3000, data},
+      {column_family_name, column_qualifier, 4000, data},
+      {column_family_name, column_qualifier, 5000, data},
+      {column_family_name, column_qualifier, 6000, data},
+      {column_family_name, column_qualifier, 7000, data},
+  };
+
+  ASSERT_STATUS_OK(SetCells(table, table_name, row_key, v));
+  for (auto const& cell : v) {
+    ASSERT_STATUS_OK(HasCell(table, column_family_name, row_key,
+                             column_qualifier, cell.timestamp_micros, data));
+  }
+
+  std::vector<DeleteFromColumnParams> dv = {
+      {column_family_name, column_qualifier,
+       NewTimestampRange(v[2].timestamp_micros, v[6].timestamp_micros)}};
+
+  ASSERT_STATUS_OK(DeleteFromColumns(table, table_name, row_key, dv));
+
+  for (int64_t ts : {1000, 2000, 7000}) {
+    ASSERT_STATUS_OK(HasCell(table, column_family_name, row_key,
+                             column_qualifier, ts, data));
+  }
+  for (int64_t ts : {3000, 4000, 5000, 6000}) {
+    ASSERT_THAT(
+        HasCell(table, column_family_name, row_key, column_qualifier, ts, data),
+        StatusIs(StatusCode::kNotFound));
+  }
 }
 
 // Does DeleteFromColumn rollback work?
@@ -1494,6 +1717,213 @@ TEST(ReadModifyWrite, RollbackOlderTimestamp) {
   add_to_cell->mutable_column_qualifier()->set_raw_value(column_qualifier);
   add_to_cell->mutable_input()->set_int_value(100);
   return request;
+}
+
+TEST(ReadModifyWrite, IncrementNonInt64Fails) {
+  auto const* const table_name = "projects/test/instances/test/tables/test";
+
+  std::vector<std::string> column_families = {"column_family"};
+  auto maybe_table = CreateTable(table_name, column_families);
+  ASSERT_STATUS_OK(maybe_table);
+  auto& table = maybe_table.value();
+
+  for (std::string const& value :
+       {std::string(), std::string("abc"), std::string(9, '\x01')}) {
+    std::vector<SetCellParams> p = {{"column_family", "column_1", 1000, value}};
+    ASSERT_STATUS_OK(SetCells(table, table_name, "0", p));
+
+    google::bigtable::v2::ReadModifyWriteRowRequest request;
+    request.set_table_name(table_name);
+    request.set_row_key("0");
+    auto* rule = request.add_rules();
+    rule->set_family_name("column_family");
+    rule->set_column_qualifier("column_1");
+    rule->set_increment_amount(1);
+
+    auto maybe_response = table->ReadModifyWriteRow(request);
+    EXPECT_EQ(StatusCode::kInvalidArgument, maybe_response.status().code())
+        << "value size " << value.size();
+
+    auto maybe_column = GetColumn(table, "column_family", "0", "column_1");
+    ASSERT_STATUS_OK(maybe_column);
+    EXPECT_EQ(1, maybe_column->size());
+    EXPECT_STATUS_OK(
+        HasCell(table, "column_family", "0", "column_1", 1000, value));
+  }
+}
+
+TEST(ReadModifyWrite, IncrementOverflowWraps) {
+  auto const* const table_name = "projects/test/instances/test/tables/test";
+
+  std::vector<std::string> column_families = {"column_family"};
+  auto maybe_table = CreateTable(table_name, column_families);
+  ASSERT_STATUS_OK(maybe_table);
+  auto& table = maybe_table.value();
+
+  auto constexpr kMax = std::numeric_limits<std::int64_t>::max();
+  auto constexpr kMin = std::numeric_limits<std::int64_t>::min();
+  struct Case {
+    std::string row_key;
+    std::int64_t stored;
+    std::int64_t increment;
+    std::int64_t expected;
+  };
+  std::vector<Case> const cases = {{"max", kMax, 1, kMin},
+                                   {"min", kMin, -1, kMax}};
+  for (auto const& c : cases) {
+    std::vector<SetCellParams> p = {
+        {"column_family", "column_1", 1000,
+         google::cloud::internal::EncodeBigEndian(c.stored)}};
+    ASSERT_STATUS_OK(SetCells(table, table_name, c.row_key, p));
+
+    google::bigtable::v2::ReadModifyWriteRowRequest request;
+    request.set_table_name(table_name);
+    request.set_row_key(c.row_key);
+    auto* rule = request.add_rules();
+    rule->set_family_name("column_family");
+    rule->set_column_qualifier("column_1");
+    rule->set_increment_amount(c.increment);
+
+    auto const expected = google::cloud::internal::EncodeBigEndian(c.expected);
+
+    auto maybe_response = table->ReadModifyWriteRow(request);
+    ASSERT_STATUS_OK(maybe_response);
+    auto const& cells = maybe_response->row().families(0).columns(0).cells();
+    ASSERT_EQ(1, cells.size()) << c.row_key;
+    EXPECT_EQ(expected, cells.Get(0).value()) << c.row_key;
+
+    auto maybe_column =
+        GetColumn(table, "column_family", c.row_key, "column_1");
+    ASSERT_STATUS_OK(maybe_column);
+    ASSERT_EQ(2, maybe_column->size()) << c.row_key;
+    EXPECT_EQ(expected, maybe_column->rbegin()->second) << c.row_key;
+  }
+}
+
+TEST(ReadModifyWrite, FailedRuleRollsBackEarlierRules) {
+  auto const* const table_name = "projects/test/instances/test/tables/test";
+
+  std::vector<std::string> column_families = {"column_family"};
+  auto maybe_table = CreateTable(table_name, column_families);
+  ASSERT_STATUS_OK(maybe_table);
+  auto& table = maybe_table.value();
+
+  std::vector<SetCellParams> p = {{"column_family", "column_2", 1000, "abc"}};
+  ASSERT_STATUS_OK(SetCells(table, table_name, "0", p));
+
+  google::bigtable::v2::ReadModifyWriteRowRequest request;
+  request.set_table_name(table_name);
+  request.set_row_key("0");
+  auto* valid_rule = request.add_rules();
+  valid_rule->set_family_name("column_family");
+  valid_rule->set_column_qualifier("column_1");
+  valid_rule->set_increment_amount(1);
+  auto* failing_rule = request.add_rules();
+  failing_rule->set_family_name("column_family");
+  failing_rule->set_column_qualifier("column_2");
+  failing_rule->set_increment_amount(1);
+
+  auto maybe_response = table->ReadModifyWriteRow(request);
+  ASSERT_EQ(StatusCode::kInvalidArgument, maybe_response.status().code());
+
+  ASSERT_THAT(HasColumn(table, "column_family", "0", "column_1"),
+              StatusIs(StatusCode::kNotFound));
+  ASSERT_STATUS_OK(
+      HasCell(table, "column_family", "0", "column_2", 1000, "abc"));
+}
+
+TEST(ReadModifyWrite, IncrementColumnBeforeExistingColumn) {
+  auto const* const table_name = "projects/test/instances/test/tables/test";
+
+  std::vector<std::string> column_families = {"column_family"};
+  auto maybe_table = CreateTable(table_name, column_families);
+  ASSERT_STATUS_OK(maybe_table);
+  auto& table = maybe_table.value();
+
+  std::vector<SetCellParams> p = {
+      {"column_family", "column_2", 1000, "x"},
+  };
+  ASSERT_STATUS_OK(SetCells(table, table_name, "0", p));
+
+  auto constexpr kRMWText = R"pb(
+    table_name: "projects/test/instances/test/tables/test"
+    row_key: "0"
+    rules:
+    [ {
+      family_name: "column_family"
+      column_qualifier: "column_1"
+      increment_amount: 5
+    }]
+  )pb";
+
+  google::bigtable::v2::ReadModifyWriteRowRequest request;
+  ASSERT_TRUE(TextFormat::ParseFromString(kRMWText, &request));
+
+  ASSERT_STATUS_OK(table->ReadModifyWriteRow(request));
+
+  auto maybe_column = GetColumn(table, "column_family", "0", "column_1");
+  ASSERT_STATUS_OK(maybe_column);
+  ASSERT_EQ(1, maybe_column->size());
+  ASSERT_EQ(google::cloud::internal::EncodeBigEndian<std::int64_t>(5),
+            maybe_column->begin()->second);
+  ASSERT_STATUS_OK(HasCell(table, "column_family", "0", "column_2", 1000, "x"));
+}
+
+TEST(ReadModifyWrite, AppendColumnBeforeExistingColumn) {
+  auto const* const table_name = "projects/test/instances/test/tables/test";
+
+  std::vector<std::string> column_families = {"column_family"};
+  auto maybe_table = CreateTable(table_name, column_families);
+  ASSERT_STATUS_OK(maybe_table);
+  auto& table = maybe_table.value();
+
+  std::vector<SetCellParams> p = {{"column_family", "column_2", 1000, "x"}};
+  ASSERT_STATUS_OK(SetCells(table, table_name, "0", p));
+
+  google::bigtable::v2::ReadModifyWriteRowRequest request;
+  request.set_table_name(table_name);
+  request.set_row_key("0");
+  auto* rule = request.add_rules();
+  rule->set_family_name("column_family");
+  rule->set_column_qualifier("column_1");
+  rule->set_append_value("y");
+
+  ASSERT_STATUS_OK(table->ReadModifyWriteRow(request));
+
+  auto maybe_column = GetColumn(table, "column_family", "0", "column_1");
+  ASSERT_STATUS_OK(maybe_column);
+  ASSERT_EQ(1, maybe_column->size());
+  ASSERT_EQ("y", maybe_column->begin()->second);
+  ASSERT_STATUS_OK(HasCell(table, "column_family", "0", "column_2", 1000, "x"));
+}
+
+TEST(ReadModifyWrite, IncrementRowBeforeExistingRow) {
+  auto const* const table_name = "projects/test/instances/test/tables/test";
+
+  std::vector<std::string> column_families = {"column_family"};
+  auto maybe_table = CreateTable(table_name, column_families);
+  ASSERT_STATUS_OK(maybe_table);
+  auto& table = maybe_table.value();
+
+  std::vector<SetCellParams> p = {{"column_family", "column_1", 1000, "x"}};
+  ASSERT_STATUS_OK(SetCells(table, table_name, "1", p));
+
+  google::bigtable::v2::ReadModifyWriteRowRequest request;
+  request.set_table_name(table_name);
+  request.set_row_key("0");
+  auto* rule = request.add_rules();
+  rule->set_family_name("column_family");
+  rule->set_column_qualifier("column_1");
+  rule->set_increment_amount(5);
+
+  ASSERT_STATUS_OK(table->ReadModifyWriteRow(request));
+
+  auto maybe_column = GetColumn(table, "column_family", "0", "column_1");
+  ASSERT_STATUS_OK(maybe_column);
+  ASSERT_EQ(1, maybe_column->size());
+  ASSERT_EQ(google::cloud::internal::EncodeBigEndian<std::int64_t>(5),
+            maybe_column->begin()->second);
+  ASSERT_STATUS_OK(HasCell(table, "column_family", "1", "column_1", 1000, "x"));
 }
 
 TEST(MutationTimestampGranularity, NonMillisecondTimestampsRejected) {
